@@ -9,14 +9,18 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>Unidad · Panel operativo</title>
+  <meta name="apple-mobile-web-app-title" content="Unidades" />
+  <title>Unidades · Panel operativo</title>
+  <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="marca/DDE_isotipo_32.png" />
-  <link rel="apple-touch-icon" href="marca/DDE_isotipo_192.png" />
+  <link rel="apple-touch-icon" href="marca/DDE_app_192.png" />
   <link rel="preload" href="fuentes/montserrat-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
   <link rel="stylesheet" href="estilos.css" />
+  <script src="vendor/leaflet/leaflet.js"></script>
 </head>
 <body class="cuerpo-movil">
-  <div id="app" aria-live="polite"></div>
+  <div id="app"></div>
   <div id="avisos" class="avisos" role="status" aria-live="polite"></div>
   <noscript><p class="noscript">Esta página necesita JavaScript activado.</p></noscript>
   <script type="module" src="movil.js"></script>

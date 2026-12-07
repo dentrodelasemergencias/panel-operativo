@@ -1,7 +1,7 @@
 // Panel operativo · consola de sala (central de despacho, CECOP y PMA)
 // Sin dependencias salvo Leaflet para el mapa. Todo el HTML se escapa con esc().
 import { config } from './config.js';
-import { crearMotor, TABLAS, FLOTA, FASES, LIBRES } from './datos.js';
+import { crearMotor, TABLAS, FLOTA, SERVICIOS, servicioPorTipo } from './datos.js';
 
 const $app = document.getElementById('app');
 // Enlace que llega por correo (invitación o recuperación de contraseña). Se lee antes de que nada toque el ancla.
@@ -13,7 +13,7 @@ const ENLACE = (() => {
 const E = {
   motor: null, usuario: null, dispositivos: [], disp: null, perfiles: [],
   d: Object.fromEntries([...TABLAS, ...FLOTA].map((t) => [t, []])),
-  mapa: null, capas: null, vistaMapa: {}, modo: null, sel: null, filtroInc: 'activas', filtroRec: 'todos', filtroCanal: '', buscaDir: '',
+  mapa: null, capas: null, vistaMapa: {}, modo: null, sel: null, filtroInc: 'activas', filtroRec: 'todos', filtroServ: '', filtroSeg: 'activas', servAsig: 'recomendados', filtroCanal: '', buscaDir: '', ultimoMsj: null, noLeidos: 0,
   visibles: { recursos: true, incidencias: true, sitac: true }, nueva: null, desconectar: null,
 };
 
@@ -54,7 +54,20 @@ const km = (a, b) => { // distancia en línea recta (haversine)
 const fmtKm = (k) => (k == null ? '' : k < 1 ? `${Math.round(k * 1000)} m` : `${fmtNum.format(Math.round(k * 10) / 10)} km`);
 const dispActual = () => E.dispositivos.find((x) => x.id === E.disp);
 
-const L_TIPOS_REC = ['SVB', 'SVA', 'SVAE', 'Equipo a pie', 'Moto', 'PMA', 'Puesto sanitario', 'Bomberos', 'Policía', 'Protección Civil', 'Mando', 'Logística', 'Otro'];
+const TIPOS_POR_SERVICIO = {
+  Sanitario: ['SVB', 'SVA', 'SVAE', 'Vehículo de intervención rápida', 'Equipo a pie', 'Moto', 'Puesto sanitario'],
+  Bomberos: ['Bomba urbana ligera', 'Bomba urbana pesada', 'Bomba rural pesada', 'Autoescala', 'Vehículo de rescate', 'Nodriza', 'Vehículo de mando'],
+  Policía: ['Patrulla Policía Local', 'Patrulla Policía Nacional', 'Patrulla Guardia Civil', 'Moto', 'Unidad a pie'],
+  'Protección Civil': ['Vehículo de intervención', 'Equipo de apoyo a pie', 'Ambulancia', 'Vehículo de logística'],
+  'Servicios municipales': ['Brigada de obras', 'Limpieza', 'Grúa', 'Alumbrado', 'Aguas'],
+  Mando: ['Puesto de mando avanzado', 'Jefe de intervención', 'Coordinador', 'Vehículo de mando'],
+  Logística: ['Furgón logístico', 'Generador', 'Iluminación', 'Avituallamiento'],
+  Otros: [],
+};
+// Servicios que se proponen primero según el tipo de incidencia
+const RECOMENDADOS = { Sanitaria: ['Sanitario'], Incendio: ['Bomberos', 'Sanitario'], Rescate: ['Bomberos', 'Sanitario'], Tráfico: ['Policía', 'Sanitario', 'Bomberos'], Seguridad: ['Policía'],
+  Extravío: ['Policía', 'Protección Civil'], Meteorológica: ['Bomberos', 'Protección Civil', 'Servicios municipales'], 'Mercancías peligrosas': ['Bomberos', 'Policía', 'Sanitario'],
+  Logística: ['Logística', 'Protección Civil', 'Servicios municipales'], Información: [], Otra: [] };
 const L_EST_REC = ['Disponible', 'Activado', 'En camino', 'En lugar', 'Traslado', 'En hospital', 'Regreso', 'Fuera de servicio'];
 const SUBTIPOS = {
   Sanitaria: ['Enfermedad súbita', 'Traumatismo', 'Parada cardiorrespiratoria', 'Inconsciente', 'Dificultad respiratoria', 'Golpe de calor', 'Intoxicación', 'Parto', 'Crisis de ansiedad'],
@@ -226,6 +239,17 @@ async function recargar(t) {
   if (t === 'perfiles') return cargarPerfiles();
   if (FLOTA.includes(t)) { E.d[t] = await E.motor.flota(t); return; }
   E.d[t] = E.disp ? await E.motor.listar(t, E.disp) : [];
+  if (t === 'mensajes') avisarMensajes();
+}
+function avisarMensajes() {
+  const deUnidades = E.d.mensajes.filter((m) => m.para === 'Sala' || m.canal === 'App');
+  const max = Math.max(0, ...deUnidades.map((m) => m.id));
+  if (E.ultimoMsj == null) { E.ultimoMsj = max; return; }
+  const nuevos = deUnidades.filter((m) => m.id > E.ultimoMsj).sort((a, b) => a.id - b.id);
+  E.ultimoMsj = Math.max(E.ultimoMsj, max);
+  if (!nuevos.length) return;
+  if (vistaActual() !== 'comunicaciones') E.noLeidos += nuevos.length;
+  nuevos.forEach((m) => aviso(`${m.de}: ${m.texto}`, m.prioridad !== 'Rutina'));
 }
 // Agrupa los avisos de tiempo real que llegan seguidos (una asignación cambia 3 tablas a la vez)
 let pendientesRecarga = new Set(), temporizador = null;
@@ -256,9 +280,9 @@ async function arrancar() {
 
 // ---------------------------------------------------------------- estructura
 const MENU = [
-  ['Operación', [['sala', 'Despacho'], ['mapa', 'Mapa · SITAC']]],
+  ['Operación', [['sala', 'Central'], ['mapa', 'Mapa · SITAC']]],
   ['Coordinación', [['cecop', 'CECOP'], ['pma', 'PMA'], ['comunicaciones', 'Comunicaciones']]],
-  ['Registros', [['incidencias', 'Incidencias'], ['recursos', 'Recursos'], ['victimas', 'Víctimas'], ['bitacora', 'Bitácora'], ['informe', 'Informe']]],
+  ['Registros', [['incidencias', 'Incidencias'], ['recursos', 'Recursos'], ['estadisticas', 'Estadísticas'], ['victimas', 'Víctimas'], ['bitacora', 'Bitácora'], ['informe', 'Informe']]],
   ['Administración', [['flota', 'Flota'], ['dispositivos', 'Dispositivos'], ['usuarios', 'Usuarios']]],
 ];
 const SOLO_COORD = ['dispositivos', 'usuarios'];
@@ -315,7 +339,7 @@ function pintarConsola() {
   const sel = document.getElementById('sel-disp');
   sel.addEventListener('change', async () => {
     E.disp = Number(sel.value); localStorage.setItem('panel-disp', E.disp);
-    E.vistaMapa = {}; E.sel = null; await Promise.all(TABLAS.map(recargar)); suscribir(); document.getElementById('principal').dataset.vista = ''; pintar();
+    E.vistaMapa = {}; E.sel = null; E.ultimoMsj = null; await Promise.all(TABLAS.map(recargar)); suscribir(); document.getElementById('principal').dataset.vista = ''; pintar();
   });
   const tic = () => {
     const r = document.getElementById('reloj'); if (r) r.textContent = fmtHoraS.format(new Date());
@@ -334,7 +358,7 @@ function actualizarBarra() {
   const avisosFlota = E.d.vehiculos.filter((x) => x.estado !== 'Baja' && [x.itv, x.seguro].some((f) => f && diasHasta(f) < 0)).length;
   const sinEvacuar = E.d.asistencias.filter((a) => a.destino === 'Pendiente' && ['Rojo', 'Amarillo'].includes(a.color)).length;
   const inactivos = E.perfiles.filter((p) => !p.activo).length;
-  const cuentas = { sala: [pend, pend > 0, 'pendientes de recurso'], incidencias: [activas, false, 'activas'], pma: [sinEvacuar, sinEvacuar > 0, 'víctimas graves sin evacuar'],
+  const cuentas = { sala: [pend, pend > 0, 'pendientes de recurso'], comunicaciones: [E.noLeidos, E.noLeidos > 0, 'mensajes nuevos de unidades'], incidencias: [activas, false, 'activas'], pma: [sinEvacuar, sinEvacuar > 0, 'víctimas graves sin evacuar'],
     flota: [avisosFlota, avisosFlota > 0, 'avisos de ITV o seguro'], usuarios: [inactivos, inactivos > 0, 'cuentas pendientes de activar'], recursos: [E.d.recursos.filter((r) => r.estado === 'Disponible').length, false, 'disponibles'] };
   document.getElementById('menu').innerHTML = MENU.map(([grupo, items]) => {
     const vis = items.filter(([id]) => !SOLO_COORD.includes(id) || esCoord());
@@ -343,12 +367,12 @@ function actualizarBarra() {
       const c = cuentas[id];
       return `<a href="#${id}"${id === v ? ' aria-current="page"' : ''}><span>${t}</span>${c && c[0] ? `<span class="cuenta tabular${c[1] ? ' cuenta--alerta' : ''}" title="${c[0]} ${c[2]}">${c[0]}</span>` : ''}</a>`;
     }).join('')}`;
-  }).join('') + `<div class="menu__pie">${E.motor.demo ? 'Datos ficticios de demostración. ' : ''}Sin filiaciones: víctimas solo por tarjeta de triaje. Tecla <kbd>N</kbd>: nueva incidencia.</div>`;
+  }).join('') + `<div class="menu__pie">${E.motor.demo ? 'Datos ficticios de demostración. ' : ''}<kbd>N</kbd> nueva llamada · <kbd>Esc</kbd> cerrar</div>`;
   const sel = document.getElementById('sel-disp');
   const nuevo = E.dispositivos.length ? opciones(E.dispositivos.map((x) => [x.id, `${x.nombre}${x.activo ? '' : ' (cerrado)'}`]), E.disp) : '<option>Sin dispositivos</option>';
   if (sel.innerHTML !== nuevo && document.activeElement !== sel) sel.innerHTML = nuevo;
   const dsp = dispActual();
-  document.getElementById('barra-estado').innerHTML = dsp ? `${dsp.tipo === 'Simulacro' ? '<span class="etiqueta etiqueta--simulacro" title="Ejercicio: no es una emergencia real">Simulacro</span>' : ''}
+  document.getElementById('barra-estado').innerHTML = dsp ? `${dsp.activo ? '' : '<span class="etiqueta etiqueta--cerrado">Cerrado</span>'}${dsp.tipo === 'Simulacro' ? '<span class="etiqueta etiqueta--simulacro" title="Ejercicio: no es una emergencia real">Simulacro</span>' : ''}
     <a class="nivel n${dsp.nivel ?? 0}" href="#cecop" title="${esc(NIVELES[dsp.nivel ?? 0][2])}">${esc(NIVELES[dsp.nivel ?? 0][1])}</a>
     ${E.motor.demo ? '<span class="etiqueta etiqueta--demo" title="Datos ficticios guardados en este navegador">Demostración</span>' : ''}` : '';
 }
@@ -358,66 +382,23 @@ const sinDisp = () => `<div class="vista"><div class="caja vacio">No hay ningún
 // ================================================================ DESPACHO (central)
 function vistaSala() {
   if (!E.disp) return sinDisp();
+  const editor = puedeEditar();
   return `
-  <div class="sala">
+  <div class="sala${editor ? '' : ' sala--lectura'}">
     <datalist id="lista-sectores">${opciones(sectores())}</datalist>
-    <section class="sala__cola" aria-label="Incidencias">
-      ${puedeEditar() ? formNueva() : ''}
-      <div data-region="cola">${regionCola()}</div>
-    </section>
-    <section class="sala__centro" aria-label="Situación">
+    ${editor ? `<section class="sala__recepcion" aria-label="Recepción de llamada">${formRecepcion()}</section>` : ''}
+    <section class="sala__centro" aria-label="Seguimiento">
       <div class="franja" data-region="franja">${regionFranja()}</div>
       <div class="mapa-zona">
-        <div id="mapa" role="application" aria-label="Mapa de despacho"></div>
+        <div id="mapa" role="application" aria-label="Mapa de la central"></div>
         ${herramientasMapa(false)}
         <div id="dibujo"></div>
-        <div data-region="detalle">${regionDetalle()}</div>
       </div>
+      <div class="seguimiento" data-region="seguimiento">${regionSeguimiento()}</div>
+      <div class="detalle-zona" data-region="detalle">${regionDetalle()}</div>
     </section>
-    <section class="sala__recursos" aria-label="Tablero de recursos" data-region="tablero">${regionTablero()}</section>
+    <section class="sala__recursos" aria-label="Recursos" data-region="tablero">${regionTablero()}</section>
   </div>`;
-}
-
-function formNueva() {
-  const n = E.nueva || {};
-  return `<form class="alta" id="f-nueva" aria-label="Nueva incidencia" autocomplete="off">
-    <div class="alta__cab"><h2>Nueva incidencia</h2><kbd title="Pulsa N fuera de un campo para venir aquí">N</kbd></div>
-    <label class="campo ancho"><span>Lugar *</span><input name="lugar" required maxlength="120" placeholder="Calle y número, tramo, punto kilométrico…" /></label>
-    <div class="alta__fila">
-      <label class="campo"><span>Tipo</span><select name="tipo">${opciones(L_TIPOS_INC, n.tipo || 'Sanitaria')}</select></label>
-      <label class="campo"><span>Subtipo</span><input name="subtipo" maxlength="60" list="lista-subtipos" placeholder="Elige o escribe" /></label>
-    </div>
-    <datalist id="lista-subtipos">${opciones(SUBTIPOS[n.tipo || 'Sanitaria'])}</datalist>
-    <fieldset class="segmentado"><legend>Prioridad</legend>
-      ${[[1, 'Alta'], [2, 'Media'], [3, 'Baja']].map(([v, t]) => `<label class="seg p${v}"><input type="radio" name="prioridad" value="${v}"${(n.prioridad || 2) === v ? ' checked' : ''} /><span>${v} · ${t}</span></label>`).join('')}
-    </fieldset>
-    <div class="alta__fila">
-      <label class="campo"><span>Origen</span><select name="origen">${opciones(L_ORIGEN, 'Llamada')}</select></label>
-      <label class="campo"><span>Afectados</span><input name="afectados" type="number" min="0" max="9999" inputmode="numeric" /></label>
-    </div>
-    <label class="campo ancho"><span>Comunicante</span><input name="comunicante" maxlength="80" placeholder="Quién avisa: indicativo, organismo o contacto" /></label>
-    <label class="campo ancho"><span>Descripción</span><textarea name="descripcion" maxlength="500" rows="2" placeholder="Qué ocurre. Sin nombres ni datos de salud de personas."></textarea></label>
-    <div class="alta__acciones">
-      <button class="btn btn--peq" type="button" data-marcar-nueva aria-pressed="${E.modo?.tipo === 'nueva'}">${n.lat != null ? 'Ubicación marcada ✓' : 'Marcar en el mapa'}</button>
-      <button class="btn btn--prim" type="submit">Crear incidencia</button>
-    </div>
-  </form>`;
-}
-
-function regionCola() {
-  const lista = incActivas();
-  if (!lista.length) return '<p class="vacio">Sin incidencias activas.</p>';
-  const pend = lista.filter(pendiente), curso = lista.filter((i) => !pendiente(i));
-  const item = (i) => {
-    const as = asigActivas(i.id);
-    return `<li><button class="inc${E.sel === i.id ? ' inc--sel' : ''}${pendiente(i) ? ' inc--pend' : ''}" type="button" data-sel="${i.id}" aria-pressed="${E.sel === i.id}">
-      <span class="lin">${prio(i.prioridad)}<strong class="crece">${esc(i.tipo)}${i.subtipo ? ` · ${esc(i.subtipo)}` : ''}</strong>${crono(i.hora, pendiente(i) ? (i.prioridad === 1 ? 60 : 180) : null)}</span>
-      <span class="lin"><span class="tenue">${codInc(i)}</span><span class="crece">${esc(i.lugar)}</span></span>
-      <span class="lin chips">${as.length ? as.map((a) => { const r = porId('recursos', a.recurso_id); return r ? `<span class="chip e-${cls(r.estado)}">${esc(r.indicativo)} · ${esc(r.estado)}</span>` : ''; }).join('') : '<span class="chip chip--alerta">Sin recurso</span>'}${i.lat == null ? '<span class="chip">Sin ubicar</span>' : ''}</span>
-    </button></li>`;
-  };
-  return `${pend.length ? `<h3 class="cola__titulo cola__titulo--alerta">Pendientes de recurso <span class="tabular">${pend.length}</span></h3><ul class="cola">${pend.map(item).join('')}</ul>` : ''}
-    ${curso.length ? `<h3 class="cola__titulo">En curso <span class="tabular">${curso.length}</span></h3><ul class="cola">${curso.map(item).join('')}</ul>` : ''}`;
 }
 
 function regionFranja() {
@@ -436,14 +417,20 @@ function regionDetalle() {
   const i = E.sel && porId('incidencias', E.sel);
   if (!i) return '';
   const asigs = E.d.asignaciones.filter((a) => a.incidencia_id === i.id).sort((x, y) => x.activado.localeCompare(y.activado));
-  const libres = E.d.recursos.filter((r) => r.estado === 'Disponible' || r.estado === 'Regreso')
-    .map((r) => ({ r, k: km(r, i) })).sort((x, y) => (x.k ?? 1e9) - (y.k ?? 1e9));
+  const recom = RECOMENDADOS[i.tipo] || [];
+  const filtro = E.servAsig || 'recomendados';
+  const yaAsig = new Set(asigActivas(i.id).map((a) => a.recurso_id));
+  const candidatos = E.d.recursos.filter((r) => ['Disponible', 'Regreso'].includes(r.estado) && !yaAsig.has(r.id))
+    .filter((r) => filtro === 'todos' || (filtro === 'recomendados' ? (!recom.length || recom.includes(r.servicio)) : r.servicio === filtro))
+    .map((r) => ({ r, k: km(r, i), p: recom.includes(r.servicio) ? recom.indexOf(r.servicio) : 99 }))
+    .sort((x, y) => x.p - y.p || (x.k ?? 1e9) - (y.k ?? 1e9));
   const victimas = E.d.asistencias.filter((a) => a.incidencia_id === i.id);
-  const msjs = E.d.mensajes.filter((m) => m.incidencia_id === i.id).slice(0, 6);
+  const msjs = E.d.mensajes.filter((m) => m.incidencia_id === i.id).slice(0, 8);
   const abierta = i.estado !== 'Cerrada';
+  const asignados = asigActivas(i.id).map((a) => porId('recursos', a.recurso_id)?.indicativo).filter(Boolean);
   return `<aside class="detalle" aria-label="Detalle de ${codInc(i)}">
     <div class="detalle__cab">
-      <div>${prio(i.prioridad)} <strong>${codInc(i)}</strong> ${est(i.estado)}</div>
+      <div class="lin">${prio(i.prioridad)} <strong>${codInc(i)}</strong> ${est(i.estado)}</div>
       <button class="btn btn--peq" type="button" data-cerrar-detalle aria-label="Cerrar detalle">✕</button>
     </div>
     <div class="detalle__cuerpo">
@@ -451,38 +438,40 @@ function regionDetalle() {
       <p class="detalle__lugar">${esc(i.lugar)}</p>
       <dl class="datos">
         <div><dt>Alta</dt><dd class="tabular">${hora(i.hora)} · ${crono(i.hora)}</dd></div>
-        <div><dt>Origen</dt><dd>${esc(i.origen || '—')}</dd></div>
+        <div><dt>Origen</dt><dd>${esc(i.origen || '—')}${i.llamada ? ` · gestión ${dur(entre(i.llamada, i.hora))}` : ''}</dd></div>
         ${i.comunicante ? `<div><dt>Comunicante</dt><dd>${esc(i.comunicante)}</dd></div>` : ''}
+        ${i.telefono ? `<div><dt>Teléfono</dt><dd class="tabular"><a href="tel:${esc(i.telefono.replace(/\s/g, ''))}">${esc(i.telefono)}</a></dd></div>` : ''}
         ${i.afectados != null ? `<div><dt>Afectados</dt><dd class="tabular">${esc(i.afectados)}</dd></div>` : ''}
-        ${i.sector ? `<div><dt>Sector</dt><dd>${esc(i.sector)}</dd></div>` : ''}
-        <div><dt>Llegada</dt><dd class="tabular">${dur(tRespuesta(i))}</dd></div>
+        <div><dt>Primera llegada</dt><dd class="tabular">${dur(tRespuesta(i))}</dd></div>
       </dl>
       ${i.descripcion ? `<p class="detalle__desc">${esc(i.descripcion)}</p>` : ''}
-      ${puedeEditar() ? `<div class="lin">
+      ${puedeEditar() ? `<div class="lin detalle__edicion">
         <label class="campo"><span>Prioridad</span><select class="mini" data-cambiar="incidencias:${i.id}:prioridad">${opciones([[1, '1 · Alta'], [2, '2 · Media'], [3, '3 · Baja']], i.prioridad)}</select></label>
         <label class="campo"><span>Sector</span><input class="mini" data-cambiar="incidencias:${i.id}:sector" value="${esc(i.sector || '')}" maxlength="60" list="lista-sectores" /></label>
-        <button class="btn btn--peq" type="button" data-situar="incidencias:${i.id}">${i.lat == null ? 'Ubicar en el mapa' : 'Mover en el mapa'}</button>
+        <button class="btn btn--peq" type="button" data-situar="incidencias:${i.id}">${i.lat == null ? 'Ubicar' : 'Mover'} en el mapa</button>
       </div>` : ''}
 
-      <h4>Recursos asignados</h4>
-      ${asigs.length ? `<div class="tabla-env"><table class="tabla-tiempos"><thead><tr><th>Recurso</th><th>Activ.</th><th>Camino</th><th>Lugar</th><th>Trasl.</th><th>Hosp.</th><th>Fin</th></tr></thead><tbody>
-        ${asigs.map((a) => { const r = porId('recursos', a.recurso_id); return `<tr${a.activo ? '' : ' class="tenue-fila"'}><td><strong>${esc(r?.indicativo || '?')}</strong>${a.activo && r ? `<br>${puedeEditar() ? `<select class="mini" data-cambiar="recursos:${r.id}:estado" aria-label="Estado de ${esc(r.indicativo)}">${opciones(L_EST_REC, r.estado)}</select>` : est(r.estado)}` : ''}</td>
-          ${['activado', 'en_camino', 'en_lugar', 'traslado', 'en_hospital', 'fin'].map((c) => `<td class="tabular">${hora(a[c])}</td>`).join('')}</tr>`; }).join('')}
+      <h4>Recursos asignados <span class="tenue">${asignados.length}</span></h4>
+      ${asigs.length ? `<div class="tabla-env"><table class="tabla-tiempos"><thead><tr><th>Recurso</th><th>Activ.</th><th>Acuse</th><th>Camino</th><th>Lugar</th><th>Trasl.</th><th>Fin</th></tr></thead><tbody>
+        ${asigs.map((a) => { const r = porId('recursos', a.recurso_id); return `<tr${a.activo ? '' : ' class="tenue-fila"'}><td><strong>${esc(r?.indicativo || '?')}</strong> <span class="tenue">${esc(r?.servicio || '')}</span>${a.activo && r ? `<br>${puedeEditar() ? `<select class="mini e-${cls(r.estado)}" data-cambiar="recursos:${r.id}:estado" aria-label="Estado de ${esc(r.indicativo)}">${opciones(L_EST_REC, r.estado)}</select>` : est(r.estado)}` : ''}</td>
+          ${['activado', 'recibido', 'en_camino', 'en_lugar', 'traslado', 'fin'].map((c) => `<td class="tabular">${hora(a[c])}</td>`).join('')}</tr>`; }).join('')}
       </tbody></table></div>` : '<p class="tenue">Ningún recurso asignado.</p>'}
 
-      ${abierta && puedeEditar() ? `<h4>Asignar recurso</h4>
-      ${libres.length ? `<ul class="libres">${libres.slice(0, 8).map(({ r, k }) => `<li><span class="crece"><strong>${esc(r.indicativo)}</strong> <span class="tenue">${esc(r.tipo)}${k != null ? ` · ${fmtKm(k)}` : ''}</span></span>${gps(r)}<button class="btn btn--peq btn--prim" type="button" data-asignar="${i.id}:${r.id}">Asignar</button></li>`).join('')}</ul>` : '<p class="tenue">No hay recursos disponibles.</p>'}` : ''}
-
-      <h4>Víctimas <span class="tenue">${victimas.length}</span></h4>
-      ${victimas.length ? `<p class="lin chips">${victimas.map((v) => `<span class="chip t-${esc(v.color)}">${esc(v.tarjeta)} · ${esc(v.destino)}</span>`).join('')}</p>` : '<p class="tenue">Sin víctimas registradas.</p>'}
+      ${abierta && puedeEditar() ? `<div class="lin detalle__asignar"><h4 class="crece">Asignar recurso</h4>
+        <label class="oculto" for="filtro-asig">Servicio</label><select class="mini" id="filtro-asig" data-filtro-asig>${opciones([['recomendados', recom.length ? `Recomendados: ${recom.join(', ')}` : 'Todos los disponibles'], ['todos', 'Todos los servicios'], ...SERVICIOS.map((s) => [s, s])], filtro)}</select></div>
+      ${candidatos.length ? `<ul class="libres">${candidatos.slice(0, 10).map(({ r, k, p }) => `<li><span class="crece"><strong>${esc(r.indicativo)}</strong> <span class="tenue">${esc(r.servicio)} · ${esc(r.tipo)}${k != null ? ` · ${fmtKm(k)}` : ''}</span>${p < 99 ? ' <span class="chip chip--recom">Recomendado</span>' : ''}</span>${gps(r)}<button class="btn btn--peq btn--prim" type="button" data-asignar="${i.id}:${r.id}">Asignar</button></li>`).join('')}</ul>`
+        : '<p class="tenue">No hay recursos disponibles con este filtro.</p>'}` : ''}
 
       <h4>Mensajes</h4>
-      ${msjs.length ? `<ul class="mensajes-mini">${msjs.map((m) => `<li><span class="tabular tenue">${hora(m.hora)}</span> <strong>${esc(m.de)} → ${esc(m.para)}</strong> ${esc(m.texto)}</li>`).join('')}</ul>` : ''}
+      ${msjs.length ? `<ul class="mensajes-mini">${msjs.map((m) => `<li class="msj-${cls(m.prioridad)}"><span class="tabular tenue">${hora(m.hora)}</span> <strong>${esc(m.de)} → ${esc(m.para)}</strong> ${esc(m.texto)}</li>`).join('')}</ul>` : '<p class="tenue">Sin mensajes.</p>'}
       ${puedeEditar() ? `<form class="nota" data-form="mensajes" data-extra='${esc(JSON.stringify({ incidencia_id: i.id, de: 'Sala' }))}'>
-        <input name="para" maxlength="40" placeholder="Para" aria-label="Destinatario del mensaje" required />
-        <input name="texto" maxlength="500" placeholder="Mensaje o nota para el registro" aria-label="Texto del mensaje" required />
-        <button class="btn btn--peq" type="submit">Anotar</button>
+        <input name="para" maxlength="40" placeholder="Para" aria-label="Destinatario del mensaje" list="lista-para-${i.id}" value="${esc(asignados[0] || '')}" required />
+        <datalist id="lista-para-${i.id}">${opciones([...asignados, 'Todas las unidades', 'CECOP', 'PMA'])}</datalist>
+        <input name="texto" maxlength="500" placeholder="Mensaje (llega a la app de la unidad)" aria-label="Texto del mensaje" required />
+        <button class="btn btn--peq" type="submit">Enviar</button>
       </form>` : ''}
+
+      ${victimas.length ? `<details class="detalle__secundario"><summary>Víctimas <span class="tenue">${victimas.length}</span></summary><p class="lin chips">${victimas.map((v) => `<span class="chip t-${esc(v.color)}">${esc(v.tarjeta)} · ${esc(v.destino)}</span>`).join('')}</p></details>` : ''}
 
       ${puedeEditar() ? `<div class="detalle__pie">${abierta
         ? `<button class="btn" type="button" data-cerrar-inc="${i.id}">Cerrar incidencia</button>`
@@ -492,20 +481,23 @@ function regionDetalle() {
 }
 
 function regionTablero() {
-  const f = E.filtroRec;
-  const lista = E.d.recursos.filter((r) => f === 'todos' || (f === 'libres' && r.estado === 'Disponible') || (f === 'ocupados' && ocupado(r)) || (f === 'fuera' && r.estado === 'Fuera de servicio'))
-    .sort((a, b) => L_EST_REC.indexOf(a.estado) - L_EST_REC.indexOf(b.estado) || a.indicativo.localeCompare(b.indicativo, 'es', { numeric: true }));
-  const n = (fx) => E.d.recursos.filter(fx).length;
-  return `<div class="tablero__cab"><h2>Recursos</h2>
-    <div class="lin" role="group" aria-label="Filtrar recursos">${[['todos', 'Todos', n(() => true)], ['libres', 'Libres', n((r) => r.estado === 'Disponible')], ['ocupados', 'Ocupados', n(ocupado)], ['fuera', 'Fuera', n((r) => r.estado === 'Fuera de servicio')]]
+  const f = E.filtroRec, s = E.filtroServ || '';
+  const pasa = (r) => (f === 'todos' || (f === 'libres' && r.estado === 'Disponible') || (f === 'ocupados' && ocupado(r)) || (f === 'fuera' && r.estado === 'Fuera de servicio')) && (!s || r.servicio === s);
+  const n = (fx) => E.d.recursos.filter((r) => (!s || r.servicio === s) && fx(r)).length;
+  const grupos = SERVICIOS.map((sv) => [sv, E.d.recursos.filter((r) => r.servicio === sv && pasa(r))
+    .sort((a, b) => L_EST_REC.indexOf(a.estado) - L_EST_REC.indexOf(b.estado) || a.indicativo.localeCompare(b.indicativo, 'es', { numeric: true }))]).filter(([, l]) => l.length);
+  return `<div class="tablero__cab"><div class="lin"><h2 class="crece">Recursos</h2>
+      <label class="oculto" for="filtro-serv">Servicio</label><select class="mini" id="filtro-serv" data-filtro-serv>${opciones(SERVICIOS.filter((sv) => E.d.recursos.some((r) => r.servicio === sv)), s, 'Todos los servicios')}</select></div>
+    <div class="lin" role="group" aria-label="Filtrar por estado">${[['todos', 'Todos', n(() => true)], ['libres', 'Libres', n((r) => r.estado === 'Disponible')], ['ocupados', 'Ocupados', n(ocupado)], ['fuera', 'Fuera', n((r) => r.estado === 'Fuera de servicio')]]
       .map(([v, t, c]) => `<button class="btn btn--peq" type="button" data-filtro-rec="${v}" aria-pressed="${f === v}">${t} <span class="tabular tenue">${c}</span></button>`).join('')}</div></div>
-    ${lista.length ? `<ul class="tablero">${lista.map((r) => {
-      const a = asigDeRecurso(r.id); const i = a && porId('incidencias', a.incidencia_id);
-      return `<li class="rec e-borde-${cls(r.estado)}">
-        <div class="lin"><button class="rec__nombre" type="button" data-ir="recursos:${r.id}" title="Ver en el mapa">${esc(r.indicativo)}</button><span class="tenue crece">${esc(r.tipo)}${r.sector ? ` · ${esc(r.sector)}` : ''}</span>${crono(r.estado_desde)}</div>
-        <div class="lin">${puedeEditar() ? `<select class="mini rec__estado e-${cls(r.estado)}" data-cambiar="recursos:${r.id}:estado" aria-label="Estado de ${esc(r.indicativo)}">${opciones(L_EST_REC, r.estado)}</select>` : est(r.estado)}${gps(r)}</div>
-        ${i ? `<button class="rec__inc" type="button" data-sel="${i.id}">${prio(i.prioridad)} ${codInc(i)} · ${esc(i.lugar)}</button>` : ''}
-      </li>`; }).join('')}</ul>` : '<p class="vacio">Sin recursos en este filtro.</p>'}`;
+    ${grupos.length ? grupos.map(([sv, lista]) => `<h3 class="grupo-serv"><span>${esc(sv)}</span><span class="tenue tabular">${E.d.recursos.filter((r) => r.servicio === sv && r.estado === 'Disponible').length}/${E.d.recursos.filter((r) => r.servicio === sv).length} libres</span></h3>
+      <ul class="tablero">${lista.map((r) => {
+        const a = asigDeRecurso(r.id); const i = a && porId('incidencias', a.incidencia_id);
+        return `<li class="rec e-borde-${cls(r.estado)}">
+          <div class="lin"><button class="rec__nombre" type="button" data-ir="recursos:${r.id}" title="Ver en el mapa">${esc(r.indicativo)}</button><span class="tenue crece rec__tipo">${esc(r.tipo)}</span>${crono(r.estado_desde)}</div>
+          <div class="lin">${puedeEditar() ? `<select class="mini rec__estado e-${cls(r.estado)}" data-cambiar="recursos:${r.id}:estado" aria-label="Estado de ${esc(r.indicativo)}">${opciones(L_EST_REC, r.estado)}</select>` : est(r.estado)}${gps(r)}</div>
+          ${i ? `<button class="rec__inc" type="button" data-sel="${i.id}">${prio(i.prioridad)} ${codInc(i)} · ${esc(i.lugar)}${!a.recibido && r.estado === 'Activado' ? ' <span class="chip chip--alerta">Sin acuse</span>' : ''}</button>` : ''}
+        </li>`; }).join('')}</ul>`).join('') : '<p class="vacio">Sin recursos con este filtro.</p>'}`;
 }
 
 // ================================================================ MAPA · SITAC
@@ -560,6 +552,7 @@ function montarMapa() {
   E.mapa.on('click', clicMapa);
   E.mapa.on('dblclick', (ev) => { if (E.modo?.tipo === 'dibujo' && E.modo.clase !== 'Punto') { L.DomEvent.stop(ev); terminarDibujo(); } });
   actualizarMapa();
+  pintarMarcaNueva();
   if (E.modo) aplicarModo();
 }
 function desmontarMapa() { if (E.mapa) { E.mapa.remove(); E.mapa = null; } }
@@ -615,13 +608,13 @@ function aplicarModo() {
   if (!panel) return;
   E.mapa?.getContainer().classList.toggle('mapa-situando', !!E.modo);
   E.capas?.temp.clearLayers();
+  pintarMarcaNueva();
   document.querySelectorAll('[data-dibujar]').forEach((b) => b.setAttribute('aria-pressed', String(E.modo?.tipo === 'dibujo' && E.modo.clase === b.dataset.dibujar)));
   document.querySelector('[data-marcar-nueva]')?.setAttribute('aria-pressed', String(E.modo?.tipo === 'nueva'));
-  if (E.nueva?.lat != null && E.capas) L.circleMarker([E.nueva.lat, E.nueva.lng], { radius: 9, color: '#FF6B00', weight: 3 }).addTo(E.capas.temp);
   if (!E.modo) { panel.innerHTML = ''; return; }
   if (E.modo.tipo === 'situar' || E.modo.tipo === 'nueva') {
     const x = E.modo.tipo === 'situar' ? porId(E.modo.tabla, E.modo.id) : null;
-    const que = E.modo.tipo === 'nueva' ? 'la nueva incidencia' : esc(x?.indicativo || (x ? `${codInc(x)} · ${x.lugar}` : ''));
+    const que = E.modo.tipo === 'nueva' ? 'la incidencia (luego puedes arrastrar el punto)' : esc(x?.indicativo || (x ? `${codInc(x)} · ${x.lugar}` : ''));
     panel.innerHTML = `<div class="dibujo-panel" role="dialog" aria-label="Situar en el mapa"><p>Haz clic en el mapa para situar <strong>${que}</strong>.</p><div class="lin"><button class="btn btn--peq" type="button" data-cancelar-modo>Cancelar</button></div></div>`;
     return;
   }
@@ -652,9 +645,12 @@ async function clicMapa(ev) {
   if (!E.modo) return;
   const { lat, lng } = ev.latlng;
   if (E.modo.tipo === 'nueva') {
-    E.nueva = { ...(E.nueva || {}), lat: +lat.toFixed(6), lng: +lng.toFixed(6) }; E.modo = null; aplicarModo();
-    const b = document.querySelector('[data-marcar-nueva]'); if (b) b.textContent = 'Ubicación marcada ✓';
-    document.querySelector('#f-nueva [name=lugar]')?.focus();
+    E.modo = null; aplicarModo(); empezarLlamada();
+    ubicarNueva(+lat.toFixed(6), +lng.toFixed(6), 'Punto marcado. Buscando la dirección…');
+    const t = await direccionDe(E.nueva.lat, E.nueva.lng);
+    const f = document.getElementById('f-nueva');
+    if (t && f && !f.lugar.value.trim()) { f.lugar.value = t; E.nueva.buscado = t; }
+    estadoGeo(t ? `Punto marcado: ${t}` : 'Punto marcado en el mapa', 'ok');
     return;
   }
   if (E.modo.tipo === 'situar') {
@@ -684,32 +680,37 @@ function vistaCecop() {
     <div class="cabeza"><h2>CECOP · Centro de coordinación operativa</h2><a class="btn btn--peq" href="#informe">Informe del dispositivo</a></div>
     <div class="caja" data-region="situacion">${regionSituacion(dsp)}</div>
     <div class="kpis kpis--4" data-region="kpis-cecop">${regionKpisCecop()}</div>
+    <div class="segrec">
+      <div class="mapa-caja"><div id="mapa" role="application" aria-label="Mapa de seguimiento de recursos"></div>${herramientasMapa(false)}<div id="dibujo"></div></div>
+      <div class="caja"><div class="caja__cab"><h3>Recursos por servicio</h3><a class="tenue" href="#recursos">Gestionar</a></div><div class="tabla-env" data-region="por-servicio">${regionPorServicio()}</div></div>
+    </div>
+    <div class="caja"><div class="caja__cab"><h3>Estadísticas</h3><a class="tenue" href="#estadisticas">Ver todas</a></div><div class="caja__cuerpo" data-region="graficos-cecop">${graficosResumen()}</div></div>
     <div class="dos">
       <div class="caja"><div class="caja__cab"><h3>Organismos</h3></div>
         ${puedeEditar() ? `<form class="caja__cuerpo form" data-form="organismos">
           <label class="campo"><span>Organismo</span><input name="nombre" required maxlength="80" placeholder="Bomberos, Policía Local…" /></label>
-          <label class="campo"><span>Tipo</span><select name="tipo">${opciones(L_TIPOS_ORG, 'Sanitario')}</select></label>
+          <label class="campo"><span>Tipo</span><select name="tipo">${opciones(L_TIPOS_ORG, 'Bomberos')}</select></label>
           <label class="campo"><span>Enlace</span><input name="enlace" maxlength="80" placeholder="Persona o cargo de enlace" /></label>
           <label class="campo"><span>Contacto</span><input name="contacto" maxlength="60" placeholder="Indicativo o teléfono" /></label>
           <div class="acciones"><button class="btn btn--prim" type="submit">Alertar organismo</button></div>
         </form>` : ''}
         <div class="tabla-env" data-region="organismos">${regionOrganismos()}</div>
       </div>
-      <div class="caja"><div class="caja__cab"><h3>Diario de operaciones</h3><span class="tenue">Situaciones, decisiones y órdenes</span></div>
+      <div class="caja"><div class="caja__cab"><h3>Diario de operaciones</h3></div>
         ${puedeEditar() ? `<form class="caja__cuerpo form" data-form="diario">
           <label class="campo"><span>Clase</span><select name="clase">${opciones(L_CLASE_DIARIO, 'Información')}</select></label>
-          <label class="campo"><span>De</span><input name="origen" maxlength="80" placeholder="Quién" /></label>
-          <label class="campo"><span>Para</span><input name="destino" maxlength="80" placeholder="A quién (opcional)" /></label>
+          <label class="campo"><span>De</span><input name="origen" maxlength="80" /></label>
+          <label class="campo"><span>Para</span><input name="destino" maxlength="80" /></label>
           <label class="campo ancho"><span>Texto</span><textarea name="texto" required maxlength="1000" rows="2"></textarea></label>
-          <div class="acciones"><button class="btn btn--prim" type="submit">Anotar en el diario</button></div>
+          <div class="acciones"><button class="btn btn--prim" type="submit">Anotar</button></div>
         </form>` : ''}
         <div data-region="diario">${regionDiario()}</div>
       </div>
     </div>
-    <div class="caja"><div class="caja__cab"><h3>Comunicados</h3><span class="tenue">A organismos, población y prensa</span></div>
+    <div class="caja"><div class="caja__cab"><h3>Comunicados</h3></div>
       ${puedeEditar() ? `<form class="caja__cuerpo form" data-form="comunicados">
         <label class="campo"><span>Tipo</span><select name="tipo">${opciones(L_TIPOS_COM, 'Organismos')}</select></label>
-        <label class="campo"><span>Destinatarios</span><input name="destinatarios" maxlength="200" placeholder="A quién va dirigido" /></label>
+        <label class="campo"><span>Destinatarios</span><input name="destinatarios" maxlength="200" /></label>
         <label class="campo ancho"><span>Asunto</span><input name="asunto" required minlength="3" maxlength="120" /></label>
         <label class="campo ancho"><span>Texto</span><textarea name="texto" required minlength="3" maxlength="4000" rows="3"></textarea></label>
         <div class="acciones"><button class="btn btn--prim" type="submit">Guardar borrador</button></div>
@@ -718,6 +719,7 @@ function vistaCecop() {
     </div>
   </div>`;
 }
+
 function regionSituacion(dsp) {
   const n = dsp.nivel ?? 0;
   return `<div class="caja__cuerpo situacion">
@@ -736,12 +738,13 @@ function regionSituacion(dsp) {
   </div>`;
 }
 function regionKpisCecop() {
-  const a = E.d.asistencias, r = E.d.recursos;
-  return `<div class="kpi"><b class="tabular">${E.d.incidencias.filter((i) => i.estado !== 'Cerrada').length}</b><span>Incidencias activas</span></div>
+  const r = E.d.recursos, st = estadisticas();
+  return `<div class="kpi"><b class="tabular">${E.d.incidencias.filter((i) => i.estado !== 'Cerrada').length}<small class="tenue"> / ${E.d.incidencias.length}</small></b><span>Incidencias activas / total</span></div>
     <div class="kpi"><b class="tabular">${r.filter(ocupado).length}<small class="tenue"> / ${r.length}</small></b><span>Recursos movilizados</span></div>
-    <div class="kpi"><b class="tabular">${a.length}</b><span>Víctimas · ${L_COLORES.map((c) => `${a.filter((x) => x.color === c).length} ${c.toLowerCase()}`).join(', ')}</span></div>
+    <div class="kpi"><b class="tabular">${dur(st.prom(st.respuesta))}</b><span>Respuesta media (alta → llegada)</span></div>
     <div class="kpi"><b class="tabular">${E.d.organismos.filter((o) => o.estado === 'En zona').length}<small class="tenue"> / ${E.d.organismos.length}</small></b><span>Organismos en zona</span></div>`;
 }
+
 function regionOrganismos() {
   if (!E.d.organismos.length) return '<p class="vacio">Ningún organismo alertado.</p>';
   return `<table><thead><tr><th>Organismo</th><th>Estado</th><th>Enlace</th><th>CECOP</th><th>PMA</th><th>Alerta</th></tr></thead><tbody>
@@ -772,13 +775,18 @@ function sectores() {
 }
 function vistaPma() {
   if (!E.disp) return sinDisp();
+  const a = E.d.asistencias;
   return `<div class="vista">
-    <div class="cabeza"><h2>PMA · Puesto de mando avanzado</h2><span class="tenue">Mando, sectores, triaje y evacuación</span></div>
+    <div class="cabeza"><h2>PMA · Puesto de mando avanzado</h2><span class="tenue">Recursos en zona, mando y sectores</span></div>
     <datalist id="lista-sectores">${opciones(sectores())}</datalist>
+    <div class="segrec">
+      <div class="mapa-caja"><div id="mapa" role="application" aria-label="Mapa de la zona"></div>${herramientasMapa(false)}<div id="dibujo"></div></div>
+      <div class="caja"><div class="caja__cab"><h3>Recursos por sector</h3><a class="tenue" href="#mapa">Dibujar sectores</a></div><div data-region="pma-recursos">${regionRecursosZona()}</div></div>
+    </div>
     <div class="caja"><div class="caja__cab"><h3>Organigrama de mando</h3></div>
       ${puedeEditar() ? `<form class="caja__cuerpo form" data-form="puestos">
         <label class="campo"><span>Ámbito</span><select name="ambito">${opciones(L_AMBITOS, 'PMA')}</select></label>
-        <label class="campo"><span>Función</span><input name="funcion" required maxlength="60" list="lista-funciones" placeholder="Jefe sanitario" /></label>
+        <label class="campo"><span>Función</span><input name="funcion" required maxlength="60" list="lista-funciones" /></label>
         <label class="campo"><span>Titular</span><input name="titular" maxlength="80" placeholder="Indicativo o cargo" /></label>
         <label class="campo"><span>Organismo</span><input name="organismo" maxlength="80" /></label>
         <label class="campo"><span>Canal</span><input name="canal" maxlength="40" list="lista-canales" /></label>
@@ -787,14 +795,15 @@ function vistaPma() {
       </form><datalist id="lista-funciones">${opciones(L_FUNCIONES)}</datalist><datalist id="lista-canales">${opciones(E.d.canales.map((c) => c.nombre))}</datalist>` : ''}
       <div class="organigrama" data-region="organigrama">${regionOrganigrama()}</div>
     </div>
-    <div class="caja"><div class="caja__cab"><h3>Sectores</h3><a class="tenue" href="#mapa">Dibujar sectores en el mapa</a></div><div data-region="sectores">${regionSectores()}</div></div>
-    <div class="caja"><div class="caja__cab"><h3>Triaje y evacuación</h3><a class="tenue" href="#victimas">Registro completo</a></div>
+    <div class="caja"><div class="caja__cab"><h3>Sectores</h3></div><div data-region="sectores">${regionSectores()}</div></div>
+    <details class="caja secundario"${E.abrirTriaje ? ' open' : ''}><summary class="caja__cab"><h3>Triaje y evacuación</h3><span class="tenue">${a.length} víctimas · ${a.filter((x) => x.destino === 'Pendiente').length} pendientes · ${a.filter((x) => x.salida).length} evacuadas</span></summary>
       <div class="caja__cuerpo" data-region="triaje-pma">${regionTriajePma()}</div>
       ${puedeEditar() ? formVictima() : ''}
       <div data-region="evacuacion">${regionEvacuacion()}</div>
-    </div>
+    </details>
   </div>`;
 }
+
 function regionOrganigrama() {
   if (!E.d.puestos.length) return '<p class="vacio">Sin puestos de mando definidos.</p>';
   return L_AMBITOS.map((amb) => {
@@ -827,14 +836,13 @@ function formVictima() {
     <label class="campo"><span>Incidencia</span><select name="incidencia_id">${opciones(E.d.incidencias.filter((i) => i.estado !== 'Cerrada').map((i) => [i.id, `${codInc(i)} · ${i.tipo} · ${i.lugar}`]), '', 'Sin incidencia')}</select></label>
     <label class="campo"><span>Sector</span><input name="sector" maxlength="60" list="lista-sectores" /></label>
     <div class="acciones"><button class="btn btn--prim" type="submit">Registrar víctima</button></div>
-    <p class="aviso-datos ancho">Sin filiación: solo el número de la tarjeta de triaje. Nunca nombres, DNI ni datos clínicos.</p>
   </form>`;
 }
 function regionEvacuacion() {
   const orden = { Rojo: 0, Amarillo: 1, Verde: 2, Negro: 3 };
   const pend = E.d.asistencias.filter((a) => a.destino === 'Pendiente' && a.color !== 'Negro').sort((x, y) => orden[x.color] - orden[y.color] || x.hora.localeCompare(y.hora));
   const hechas = E.d.asistencias.filter((a) => a.salida).sort((x, y) => y.salida.localeCompare(x.salida));
-  const vehic = E.d.recursos.filter((r) => ['SVB', 'SVA', 'SVAE'].includes(r.tipo) && r.estado !== 'Fuera de servicio');
+  const vehic = E.d.recursos.filter((r) => r.servicio === 'Sanitario' && r.estado !== 'Fuera de servicio');
   return `<div class="dos dos--sin-hueco">
     <div><h4 class="sub">Pendientes de evacuación <span class="tabular">${pend.length}</span></h4>
       ${pend.length ? `<ul class="lista">${pend.map((a) => `<li><div class="lin"><span class="estado t-${esc(a.color)}">${esc(a.color)}</span><strong class="tabular">${esc(a.tarjeta)}</strong><span class="tenue crece">${esc(a.sector || '')} · espera ${crono(a.hora, a.color === 'Rojo' ? 600 : 1800)}</span></div>
@@ -940,29 +948,33 @@ function vistaRecursos() {
     <div class="cabeza"><h2>Recursos del dispositivo</h2><span class="tenue">${E.d.recursos.length} recursos · ${E.d.recursos.filter((r) => r.estado === 'Disponible').length} disponibles</span></div>
     <datalist id="lista-sectores">${opciones(sectores())}</datalist>
     ${puedeEditar() ? `<form class="caja caja__cuerpo form" data-form="recursos">
-      <label class="campo"><span>Indicativo</span><input name="indicativo" required maxlength="30" placeholder="SVB-3" /></label>
-      <label class="campo"><span>Tipo</span><select name="tipo">${opciones(L_TIPOS_REC, 'SVB')}</select></label>
-      <label class="campo"><span>Ubicación</span><input name="ubicacion" maxlength="120" placeholder="Base, tramo, calle…" /></label>
-      <label class="campo"><span>Dotación</span><input name="dotacion" maxlength="200" placeholder="2 TES" /></label>
-      <label class="campo"><span>Canal</span><input name="canal" maxlength="40" /></label>
+      <label class="campo"><span>Indicativo</span><input name="indicativo" required maxlength="30" placeholder="BUL-2" /></label>
+      <label class="campo"><span>Servicio</span><select name="servicio">${opciones(SERVICIOS, 'Bomberos')}</select></label>
+      <label class="campo"><span>Tipo</span><input name="tipo" required maxlength="40" list="lista-tipos-rec" placeholder="Elige o escribe" /></label>
+      <datalist id="lista-tipos-rec">${opciones(TIPOS_POR_SERVICIO.Bomberos)}</datalist>
+      <label class="campo"><span>Dotación</span><input name="dotacion" maxlength="200" /></label>
+      <label class="campo"><span>Canal</span><input name="canal" maxlength="40" list="lista-canales-rec" /></label>
+      <datalist id="lista-canales-rec">${opciones(E.d.canales.map((c) => c.nombre))}</datalist>
       <label class="campo"><span>Sector</span><input name="sector" maxlength="60" list="lista-sectores" /></label>
+      <label class="campo"><span>Ubicación</span><input name="ubicacion" maxlength="120" /></label>
       <label class="campo"><span>Vehículo</span><select name="vehiculo_id">${opciones(E.d.vehiculos.filter((v) => v.estado !== 'Baja').map((v) => [v.id, `${v.indicativo} · ${v.matricula || v.tipo}`]), '', 'Sin vehículo')}</select></label>
       <div class="acciones"><button class="btn btn--prim" type="submit">Añadir recurso</button></div>
     </form>` : ''}
-    ${esCoord() ? `<p class="tenue">Para que una unidad envíe su posición y estados desde el móvil, crea su cuenta (rol «Unidad móvil» en <a href="#usuarios">Usuarios</a>) y vincúlala aquí en la columna «Cuenta móvil». ${unidades.length ? '' : 'Ahora no hay ninguna cuenta de unidad activa.'}</p>` : ''}
+    ${esCoord() && !unidades.length ? '<p class="tenue">Para que un recurso use la app de calle, crea una cuenta con rol «Unidad móvil» en Usuarios y vincúlala aquí.</p>' : ''}
     <div class="caja tabla-env" data-region="recursos">${regionRecursos(unidades)}</div>
   </div>`;
 }
+
 function regionRecursos(unidades = E.perfiles.filter((p) => p.rol === 'unidad' && p.activo)) {
   if (!E.d.recursos.length) return '<p class="vacio">Sin recursos en este dispositivo.</p>';
-  return `<table><thead><tr><th>Indicativo</th><th>Tipo</th><th>Estado</th><th>Sector</th><th>Ubicación</th><th>Dotación</th><th>Canal</th><th>Vehículo</th><th>Cuenta móvil</th><th>Posición</th></tr></thead><tbody>
-  ${E.d.recursos.map((r) => `<tr><td><strong>${esc(r.indicativo)}</strong></td><td>${esc(r.tipo)}</td>
-    <td><select class="mini" data-cambiar="recursos:${r.id}:estado" aria-label="Estado de ${esc(r.indicativo)}"${dis()}>${opciones(L_EST_REC, r.estado)}</select></td>
+  const lista = [...E.d.recursos].sort((a, b) => SERVICIOS.indexOf(a.servicio) - SERVICIOS.indexOf(b.servicio) || a.indicativo.localeCompare(b.indicativo, 'es', { numeric: true }));
+  return `<table><thead><tr><th>Indicativo</th><th>Servicio · tipo</th><th>Estado</th><th>Sector</th><th>Dotación</th><th>Canal</th><th>Vehículo</th><th>App de calle</th><th>Posición</th></tr></thead><tbody>
+  ${lista.map((r) => `<tr><td><strong>${esc(r.indicativo)}</strong></td><td>${esc(r.servicio)}<br><span class="tenue">${esc(r.tipo)}</span></td>
+    <td><select class="mini e-${cls(r.estado)}" data-cambiar="recursos:${r.id}:estado" aria-label="Estado de ${esc(r.indicativo)}"${dis()}>${opciones(L_EST_REC, r.estado)}</select></td>
     <td><input class="mini" value="${esc(r.sector || '')}" data-cambiar="recursos:${r.id}:sector" list="lista-sectores" aria-label="Sector de ${esc(r.indicativo)}" maxlength="60" style="width:110px"${dis()} /></td>
-    <td><input class="mini" value="${esc(r.ubicacion || '')}" data-cambiar="recursos:${r.id}:ubicacion" aria-label="Ubicación de ${esc(r.indicativo)}" maxlength="120" style="min-width:140px"${dis()} /></td>
     <td>${esc(r.dotacion || '')}</td><td>${esc(r.canal || '')}</td>
     <td><select class="mini" data-cambiar="recursos:${r.id}:vehiculo_id" aria-label="Vehículo de ${esc(r.indicativo)}"${dis()}>${opciones(E.d.vehiculos.map((v) => [v.id, v.indicativo]), r.vehiculo_id, '—')}</select></td>
-    <td>${esCoord() ? `<select class="mini" data-cambiar="recursos:${r.id}:usuario_id" aria-label="Cuenta móvil de ${esc(r.indicativo)}">${opciones(unidades.map((p) => [p.id, p.nombre]), r.usuario_id, 'Ninguna')}</select>` : (r.usuario_id ? 'Vinculada' : '<span class="tenue">—</span>')}</td>
+    <td>${esCoord() ? `<select class="mini" data-cambiar="recursos:${r.id}:usuario_id" aria-label="Cuenta de la app de ${esc(r.indicativo)}">${opciones(unidades.map((p) => [p.id, p.nombre]), r.usuario_id, 'Ninguna')}</select>` : (r.usuario_id ? 'Vinculada' : '<span class="tenue">—</span>')}</td>
     <td>${gps(r)}${puedeEditar() ? ` <a class="btn btn--peq" href="#mapa" data-situar="recursos:${r.id}">Situar</a>` : ''}</td></tr>`).join('')}
   </tbody></table>`;
 }
@@ -970,7 +982,7 @@ function regionRecursos(unidades = E.perfiles.filter((p) => p.rol === 'unidad' &
 function vistaVictimas() {
   const a = E.d.asistencias;
   return `<div class="vista">
-    <div class="cabeza"><h2>Víctimas</h2><span class="tenue">Sin filiación: cada víctima se identifica solo por su tarjeta de triaje.</span></div>
+    <div class="cabeza"><h2>Víctimas</h2><span class="tenue">Registro por tarjeta de triaje</span></div>
     <div class="caja caja__cuerpo triaje" style="max-width:560px" data-region="triaje">${L_COLORES.map((c) => `<div class="t-${c}"><b class="tabular">${a.filter((x) => x.color === c).length}</b><small>${c}</small></div>`).join('')}</div>
     <datalist id="lista-sectores">${opciones(sectores())}</datalist>
     ${puedeEditar() ? `<div class="caja">${formVictima()}</div>` : ''}
@@ -1023,36 +1035,78 @@ function regionBitacora() {
 // ================================================================ INFORME (imprimible)
 function vistaInforme() {
   const dsp = dispActual(); if (!dsp) return sinDisp();
-  const inc = [...E.d.incidencias].sort((a, b) => a.hora.localeCompare(b.hora)), a = E.d.asistencias;
-  const resp = inc.map(tRespuesta).filter((x) => x != null);
+  const inc = [...E.d.incidencias].sort((a, b) => a.hora.localeCompare(b.hora)), a = E.d.asistencias, st = estadisticas();
+  const ahora = new Date().toISOString();
   const hechos = [
     ...E.d.diario.map((x) => ({ h: x.hora, t: `${x.clase}: ${x.texto}`, q: [x.origen, x.destino].filter(Boolean).join(' → ') })),
     ...inc.map((i) => ({ h: i.hora, t: `Alta ${codInc(i)} · ${i.tipo}${i.subtipo ? ` (${i.subtipo})` : ''} en ${i.lugar}`, q: i.origen })),
     ...inc.filter((i) => i.cerrada).map((i) => ({ h: i.cerrada, t: `Cierre ${codInc(i)}`, q: '' })),
     ...E.d.comunicados.filter((c) => c.estado === 'Emitido').map((c) => ({ h: c.emitido, t: `Comunicado emitido (${c.tipo}): ${c.asunto}`, q: c.destinatarios })),
+    ...E.d.bitacora.filter((b) => b.tabla === 'dispositivos' && b.detalle && 'nivel' in b.detalle).map((b) => ({ h: b.hora, t: `Situación operativa → ${NIVELES[b.detalle.nivel]?.[1] || b.detalle.nivel}`, q: b.usuario_nombre })),
   ].sort((x, y) => x.h.localeCompare(y.h));
+  const asigDe = (i) => E.d.asignaciones.filter((x) => x.incidencia_id === i.id).sort((x, y) => x.activado.localeCompare(y.activado));
+  const duracion = entre(dsp.inicio, dsp.fin || ahora);
   return `<div class="vista informe">
-    <div class="cabeza no-imprimir"><h2>Informe del dispositivo</h2><button class="btn btn--prim" type="button" id="imprimir">Imprimir o guardar en PDF</button></div>
+    <div class="cabeza no-imprimir"><h2>Informe del dispositivo</h2>
+      <div class="lin">${E.dispositivos.length > 1 ? `<label class="lin"><span class="tenue">Dispositivo</span><select class="mini" data-informe-sel>${opciones(E.dispositivos.map((x) => [x.id, `${x.nombre}${x.activo ? '' : ' (cerrado)'}`]), E.disp)}</select></label>` : ''}
+      <button class="btn btn--prim" type="button" id="imprimir">Descargar PDF</button></div></div>
+    ${dsp.activo ? '<p class="tenue no-imprimir">El dispositivo sigue abierto: el informe es provisional y se actualiza con los datos en directo.</p>' : ''}
     <article class="hoja">
       <header class="hoja__cab"><img src="marca/DDE_logo_360.png" width="180" height="42" alt="${esc(config.entidad || '')}" />
-        <div><h1>${esc(dsp.nombre)}</h1><p>${esc(dsp.tipo)}${dsp.tipo === 'Simulacro' ? ' (ejercicio, no es una emergencia real)' : ''} · ${esc(dsp.lugar || '')}</p>
-        <p>Inicio ${fecha(dsp.inicio)} ${hora(dsp.inicio)}${dsp.fin ? ` · Fin ${fecha(dsp.fin)} ${hora(dsp.fin)}` : ' · En curso'} · Informe generado ${fecha(new Date().toISOString())} ${hora(new Date().toISOString())}</p></div></header>
-      <section><h2>Resumen</h2><dl class="datos datos--fila">
-        <div><dt>Situación operativa</dt><dd>${esc(NIVELES[dsp.nivel ?? 0][1])}</dd></div><div><dt>Plan</dt><dd>${esc(dsp.plan || '—')}</dd></div><div><dt>Dirección</dt><dd>${esc(dsp.director || '—')}</dd></div>
-        <div><dt>Incidencias</dt><dd>${inc.length} (${inc.filter((i) => i.estado !== 'Cerrada').length} abiertas)</dd></div>
-        <div><dt>Llegada media del primer recurso</dt><dd>${resp.length ? dur(resp.reduce((s, x) => s + x, 0) / resp.length) : '—'}</dd></div>
-        <div><dt>Víctimas</dt><dd>${a.length}: ${L_COLORES.map((c) => `${a.filter((x) => x.color === c).length} ${c.toLowerCase()}`).join(', ')}</dd></div>
-        <div><dt>Evacuadas</dt><dd>${a.filter((x) => x.salida).length}</dd></div><div><dt>Recursos</dt><dd>${E.d.recursos.length}</dd></div><div><dt>Organismos</dt><dd>${E.d.organismos.map((o) => o.nombre).map(esc).join(', ') || '—'}</dd></div>
+        <div><p class="hoja__tipo">Informe ${dsp.activo ? 'provisional' : 'final'} de dispositivo</p><h1>${esc(dsp.nombre)}</h1>
+        <p>${esc(dsp.tipo)}${dsp.tipo === 'Simulacro' ? ' (ejercicio)' : ''}${dsp.lugar ? ` · ${esc(dsp.lugar)}` : ''}</p></div></header>
+
+      <section><h2>1. Datos generales</h2><dl class="datos datos--fila">
+        <div><dt>Inicio</dt><dd>${fecha(dsp.inicio)} ${hora(dsp.inicio)}</dd></div><div><dt>Fin</dt><dd>${dsp.fin ? `${fecha(dsp.fin)} ${hora(dsp.fin)}` : 'En curso'}</dd></div>
+        <div><dt>Duración</dt><dd>${dur(duracion)}</dd></div><div><dt>Situación operativa</dt><dd>${esc(NIVELES[dsp.nivel ?? 0][1])}</dd></div>
+        <div><dt>Plan</dt><dd>${esc(dsp.plan || '—')}</dd></div><div><dt>Dirección</dt><dd>${esc(dsp.director || '—')}</dd></div>
       </dl>${dsp.objetivos ? `<p><strong>Objetivos:</strong> ${esc(dsp.objetivos)}</p>` : ''}</section>
-      <section><h2>Incidencias</h2><table><thead><tr><th>Código</th><th>Alta</th><th>Tipo</th><th>Lugar</th><th>Recursos</th><th>Llegada</th><th>Cierre</th></tr></thead><tbody>
-        ${inc.map((i) => `<tr><td>${codInc(i)}</td><td>${hora(i.hora)}</td><td>${esc(i.tipo)}${i.subtipo ? ` · ${esc(i.subtipo)}` : ''}</td><td>${esc(i.lugar)}</td>
-        <td>${[...new Set(E.d.asignaciones.filter((x) => x.incidencia_id === i.id).map((x) => porId('recursos', x.recurso_id)?.indicativo).filter(Boolean))].map(esc).join(', ')}</td><td>${dur(tRespuesta(i))}</td><td>${hora(i.cerrada)}</td></tr>`).join('')}</tbody></table></section>
-      <section><h2>Víctimas (sin filiación)</h2><table><thead><tr><th>Tarjeta</th><th>Color</th><th>Destino</th><th>Hospital</th><th>Recurso</th><th>Salida</th></tr></thead><tbody>
-        ${a.map((x) => `<tr><td>${esc(x.tarjeta)}</td><td>${esc(x.color)}</td><td>${esc(x.destino)}</td><td>${esc(x.hospital || '')}</td><td>${esc(porId('recursos', x.recurso_id)?.indicativo || '')}</td><td>${hora(x.salida)}</td></tr>`).join('')}</tbody></table></section>
-      <section><h2>Cronología</h2><table><thead><tr><th>Hora</th><th>Hecho</th><th>Origen / destino</th></tr></thead><tbody>
+
+      <section><h2>2. Resumen y tiempos</h2>
+        <dl class="datos datos--fila">
+          <div><dt>Incidencias</dt><dd>${inc.length} (${inc.filter((i) => i.estado !== 'Cerrada').length} abiertas)</dd></div>
+          <div><dt>Recursos</dt><dd>${E.d.recursos.length} de ${st.porServicio.length} servicios</dd></div>
+          <div><dt>Activaciones</dt><dd>${E.d.asignaciones.length}</dd></div>
+          <div><dt>Organismos</dt><dd>${E.d.organismos.length}</dd></div>
+          <div><dt>Víctimas</dt><dd>${a.length} (${L_COLORES.map((c) => `${a.filter((x) => x.color === c).length} ${c.toLowerCase()}`).join(', ')})</dd></div>
+          <div><dt>Mensajes registrados</dt><dd>${E.d.mensajes.length}</dd></div>
+        </dl>
+        ${kpisTiempos(st)}
+        <div class="graficos">${barras('Incidencias por tipo', st.porTipo)}${columnas('Incidencias por hora', st.horas)}${barras('Llegada media por servicio', st.llegadaServ, dur)}</div>
+      </section>
+
+      <section><h2>3. Recursos</h2><table><thead><tr><th>Indicativo</th><th>Servicio</th><th>Tipo</th><th>Dotación</th><th>Servicios</th><th>Llegada media</th><th>Tiempo ocupado</th></tr></thead><tbody>
+        ${st.porRecurso.map((x) => `<tr><td>${esc(x.r.indicativo)}</td><td>${esc(x.r.servicio)}</td><td>${esc(x.r.tipo)}</td><td>${esc(x.r.dotacion || '')}</td><td>${x.n}</td><td>${dur(x.lleg)}</td><td>${dur(x.t)}</td></tr>`).join('')}</tbody></table>
+        <table><thead><tr><th>Servicio</th><th>Recursos</th><th>Activaciones</th><th>Tiempo ocupado</th></tr></thead><tbody>
+        ${st.porServicio.map((x) => `<tr><td>${esc(x.e)}</td><td>${x.total}</td><td>${x.servicios}</td><td>${dur(x.tiempo)}</td></tr>`).join('')}</tbody></table></section>
+
+      <section><h2>4. Incidencias</h2>${inc.map((i) => `<div class="hoja__inc"><p><strong>${codInc(i)} · ${esc(i.tipo)}${i.subtipo ? ` · ${esc(i.subtipo)}` : ''}</strong> · prioridad ${i.prioridad} · ${esc(i.estado)}</p>
+        <p>${esc(i.lugar)}${i.lat != null ? ` (${i.lat.toFixed(5)}, ${i.lng.toFixed(5)})` : ''} · ${esc(i.origen || '')}${i.comunicante ? ` · ${esc(i.comunicante)}` : ''}${i.afectados != null ? ` · ${i.afectados} afectados` : ''}${i.sector ? ` · ${esc(i.sector)}` : ''}</p>
+        ${i.descripcion ? `<p>${esc(i.descripcion)}</p>` : ''}
+        <p class="hoja__tiempos">${i.llamada ? `Llamada ${hora(i.llamada)} · ` : ''}Alta ${hora(i.hora)} · Primera llegada ${dur(tRespuesta(i))}${i.cerrada ? ` · Cierre ${hora(i.cerrada)} (duración ${dur(entre(i.hora, i.cerrada))})` : ''}</p>
+        ${asigDe(i).length ? `<table><thead><tr><th>Recurso</th><th>Activado</th><th>Acuse</th><th>En camino</th><th>En lugar</th><th>Traslado</th><th>Hospital</th><th>Fin</th></tr></thead><tbody>
+          ${asigDe(i).map((x) => `<tr><td>${esc(porId('recursos', x.recurso_id)?.indicativo || '')}</td>${['activado', 'recibido', 'en_camino', 'en_lugar', 'traslado', 'en_hospital', 'fin'].map((c) => `<td>${hora(x[c])}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '<p>Sin recursos asignados.</p>'}
+      </div>`).join('') || '<p>Ninguna.</p>'}</section>
+
+      <section><h2>5. Organización</h2>
+        <h3>Mando</h3>${E.d.puestos.length ? `<table><thead><tr><th>Ámbito</th><th>Función</th><th>Titular</th><th>Organismo</th><th>Canal</th></tr></thead><tbody>${E.d.puestos.map((p) => `<tr><td>${esc(p.ambito)}${p.sector ? ` · ${esc(p.sector)}` : ''}</td><td>${esc(p.funcion)}</td><td>${esc(p.titular || '')}</td><td>${esc(p.organismo || '')}</td><td>${esc(p.canal || '')}</td></tr>`).join('')}</tbody></table>` : '<p>Sin puestos definidos.</p>'}
+        <h3>Organismos</h3>${E.d.organismos.length ? `<table><thead><tr><th>Organismo</th><th>Tipo</th><th>Estado</th><th>Enlace</th><th>Alerta</th></tr></thead><tbody>${E.d.organismos.map((o) => `<tr><td>${esc(o.nombre)}</td><td>${esc(o.tipo)}</td><td>${esc(o.estado)}</td><td>${esc(o.enlace || '')}</td><td>${hora(o.hora)}</td></tr>`).join('')}</tbody></table>` : '<p>Ninguno.</p>'}
+        <h3>Malla de comunicaciones</h3>${E.d.canales.length ? `<table><thead><tr><th>Canal</th><th>Sistema</th><th>Grupo / frecuencia</th><th>Uso</th></tr></thead><tbody>${E.d.canales.map((c) => `<tr><td>${esc(c.nombre)}</td><td>${esc(c.sistema)}</td><td>${esc(c.identificador || '')}</td><td>${esc(c.uso || '')}</td></tr>`).join('')}</tbody></table>` : '<p>Sin canales.</p>'}
+      </section>
+
+      <section><h2>6. Cronología</h2><table><thead><tr><th>Hora</th><th>Hecho</th><th>Origen / destino</th></tr></thead><tbody>
         ${hechos.map((c) => `<tr><td>${hora(c.h)}</td><td>${esc(c.t)}</td><td>${esc(c.q || '')}</td></tr>`).join('')}</tbody></table></section>
-      <section><h2>Comunicados emitidos</h2>${E.d.comunicados.filter((c) => c.estado === 'Emitido').map((c) => `<p><strong>${hora(c.emitido)} · ${esc(c.asunto)}</strong> (${esc(c.tipo)})<br>${esc(c.texto)}</p>`).join('') || '<p>Ninguno.</p>'}</section>
-      <footer class="hoja__pie">Generado con ${esc(config.nombre)} · ${esc(config.entidad || '')}. Documento de uso interno.</footer>
+
+      <section><h2>7. Comunicados</h2>${E.d.comunicados.map((c) => `<div class="hoja__inc"><p><strong>${esc(c.asunto)}</strong> · ${esc(c.tipo)} · ${c.estado === 'Emitido' ? `emitido ${hora(c.emitido)}` : 'borrador no emitido'}${c.destinatarios ? ` · para ${esc(c.destinatarios)}` : ''}</p><p class="comunicado">${esc(c.texto)}</p></div>`).join('') || '<p>Ninguno.</p>'}</section>
+
+      <section><h2>8. Registro de mensajes</h2>${E.d.mensajes.length ? `<table><thead><tr><th>Hora</th><th>De</th><th>Para</th><th>Canal</th><th>Prioridad</th><th>Mensaje</th></tr></thead><tbody>
+        ${[...E.d.mensajes].sort((x, y) => x.hora.localeCompare(y.hora)).map((m) => `<tr><td>${hora(m.hora)}</td><td>${esc(m.de)}</td><td>${esc(m.para)}</td><td>${esc(m.canal || '')}</td><td>${esc(m.prioridad)}</td><td>${esc(m.texto)}</td></tr>`).join('')}</tbody></table>` : '<p>Ninguno.</p>'}</section>
+
+      <section><h2>9. Víctimas</h2>${a.length ? `<table><thead><tr><th>Tarjeta</th><th>Color</th><th>Incidencia</th><th>Destino</th><th>Hospital</th><th>Recurso</th><th>Salida</th></tr></thead><tbody>
+        ${a.map((x) => `<tr><td>${esc(x.tarjeta)}</td><td>${esc(x.color)}</td><td>${porId('incidencias', x.incidencia_id) ? codInc(porId('incidencias', x.incidencia_id)) : ''}</td><td>${esc(x.destino)}</td><td>${esc(x.hospital || '')}</td><td>${esc(porId('recursos', x.recurso_id)?.indicativo || '')}</td><td>${hora(x.salida)}</td></tr>`).join('')}</tbody></table>` : '<p>Ninguna.</p>'}</section>
+
+      <section class="hoja__firma"><div><p>Dirección del dispositivo</p><p class="hoja__linea">${esc(dsp.director || '')}</p></div><div><p>Fecha</p><p class="hoja__linea"></p></div></section>
+      <footer class="hoja__pie">${esc(config.nombre)} · ${esc(config.entidad || '')} · Informe generado el ${fecha(ahora)} a las ${hora(ahora)}. Documento de uso interno.</footer>
     </article>
   </div>`;
 }
@@ -1116,7 +1170,7 @@ function vistaDispositivos() {
     <div class="caja tabla-env" data-region="dispositivos"><table><thead><tr><th>Nombre</th><th>Tipo</th><th>Lugar</th><th>Inicio</th><th>Situación</th><th>Estado</th><th><span class="oculto">Acciones</span></th></tr></thead><tbody>
       ${E.dispositivos.map((x) => `<tr><td><strong>${esc(x.nombre)}</strong></td><td>${esc(x.tipo || '')}</td><td>${esc(x.lugar || '')}</td><td class="tabular">${fecha(x.inicio)} ${hora(x.inicio)}</td>
         <td>${esc(NIVELES[x.nivel ?? 0][1])}</td><td>${x.activo ? '<span class="estado e-Disponible">Activo</span>' : '<span class="tenue">Cerrado</span>'}</td>
-        <td><button class="btn btn--peq" type="button" data-disp-activo="${x.id}:${x.activo ? 0 : 1}">${x.activo ? 'Cerrar' : 'Reabrir'}</button></td></tr>`).join('') || '<tr><td colspan="7" class="vacio">Sin dispositivos.</td></tr>'}
+        <td class="lin"><button class="btn btn--peq${x.activo ? '' : ' btn--prim'}" type="button" data-informe="${x.id}">Informe PDF</button><button class="btn btn--peq" type="button" data-disp-activo="${x.id}:${x.activo ? 0 : 1}">${x.activo ? 'Cerrar' : 'Reabrir'}</button></td></tr>`).join('') || '<tr><td colspan="7" class="vacio">Sin dispositivos.</td></tr>'}
     </tbody></table></div>
     ${E.motor.demo ? `<div class="caja caja__cuerpo lin"><span class="crece tenue">Demostración: vuelve al simulacro inicial de ejemplo.</span><button class="btn btn--peq" type="button" id="reiniciar-demo">Reiniciar datos de demostración</button></div>` : ''}
   </div>`;
@@ -1142,14 +1196,259 @@ function regionUsuarios() {
   </tbody></table>`;
 }
 
-const VISTAS = { sala: vistaSala, mapa: vistaMapa, cecop: vistaCecop, pma: vistaPma, comunicaciones: vistaComunicaciones, incidencias: vistaIncidencias, recursos: vistaRecursos, victimas: vistaVictimas, bitacora: vistaBitacora, informe: vistaInforme, flota: vistaFlota, dispositivos: vistaDispositivos, usuarios: vistaUsuarios };
+function formRecepcion() {
+  const n = E.nueva || {};
+  return `<form class="recepcion" id="f-nueva" aria-label="Recepción de llamada" autocomplete="off" novalidate>
+    <div class="recepcion__cab"><h2>Recepción de llamada</h2><span id="crono-llamada" class="recepcion__crono" title="Duración de la gestión">${n.llamada ? crono(n.llamada, 120) : 'En espera'}</span><kbd title="Pulsa N fuera de un campo para venir aquí">N</kbd></div>
+    <fieldset class="bloque"><legend>Llamada</legend>
+      <div class="alta__fila">
+        <label class="campo"><span>Origen</span><select name="origen">${opciones(L_ORIGEN, 'Llamada')}</select></label>
+        <label class="campo"><span>Teléfono</span><input name="telefono" type="tel" inputmode="tel" maxlength="20" /></label>
+      </div>
+      <label class="campo"><span>Comunicante</span><input name="comunicante" maxlength="80" placeholder="Quién avisa o en calidad de qué" /></label>
+    </fieldset>
+    <fieldset class="bloque"><legend>Localización</legend>
+      <div class="buscador"><label class="campo crece"><span>Dirección o lugar *</span><input name="lugar" required maxlength="120" placeholder="Calle, número y municipio" /></label>
+        <button class="btn" type="button" data-localizar>Localizar</button></div>
+      <div id="geo-resultados" class="geo"></div>
+      <p id="geo-estado" class="geo-estado" role="status">${n.lat != null ? 'Ubicación marcada en el mapa' : 'Escribe la dirección y pulsa Intro: se marca sola en el mapa.'}</p>
+      <button class="btn btn--peq" type="button" data-marcar-nueva aria-pressed="${E.modo?.tipo === 'nueva'}">O marca el punto en el mapa</button>
+    </fieldset>
+    <fieldset class="bloque"><legend>Clasificación</legend>
+      <div class="alta__fila">
+        <label class="campo"><span>Tipo</span><select name="tipo">${opciones(L_TIPOS_INC, n.tipo || 'Sanitaria')}</select></label>
+        <label class="campo"><span>Subtipo</span><input name="subtipo" maxlength="60" list="lista-subtipos" placeholder="Elige o escribe" /></label>
+      </div>
+      <datalist id="lista-subtipos">${opciones(SUBTIPOS[n.tipo || 'Sanitaria'])}</datalist>
+      <div class="alta__fila alta__fila--prio">
+        <fieldset class="segmentado"><legend>Prioridad</legend>
+          ${[[1, 'Alta'], [2, 'Media'], [3, 'Baja']].map(([v, t]) => `<label class="seg p${v}"><input type="radio" name="prioridad" value="${v}"${(n.prioridad || 2) === v ? ' checked' : ''} /><span>${v} · ${t}</span></label>`).join('')}
+        </fieldset>
+        <label class="campo"><span>Afectados</span><input name="afectados" type="number" min="0" max="9999" inputmode="numeric" /></label>
+      </div>
+    </fieldset>
+    <label class="campo"><span>Descripción</span><textarea name="descripcion" maxlength="500" rows="3" placeholder="Qué ocurre, riesgos, accesos…"></textarea></label>
+    <div class="alta__acciones">
+      <button class="btn" type="button" data-limpiar-nueva>Limpiar</button>
+      <button class="btn btn--prim" type="submit">Crear incidencia</button>
+    </div>
+  </form>`;
+}
+
+function regionSeguimiento() {
+  const f = E.filtroSeg || 'activas';
+  const activas = incActivas(), pend = activas.filter(pendiente);
+  const cerradas = E.d.incidencias.filter((i) => i.estado === 'Cerrada').sort((a, b) => (b.cerrada || '').localeCompare(a.cerrada || ''));
+  const lista = f === 'pendientes' ? pend : f === 'cerradas' ? cerradas : activas;
+  return `<div class="seguimiento__cab"><h2>Seguimiento</h2>
+    <div class="lin" role="group" aria-label="Filtrar incidencias">${[['activas', 'Activas', activas.length], ['pendientes', 'Sin recurso', pend.length], ['cerradas', 'Cerradas', cerradas.length]]
+      .map(([v, t, c]) => `<button class="btn btn--peq${v === 'pendientes' && c ? ' btn--alerta' : ''}" type="button" data-filtro-seg="${v}" aria-pressed="${f === v}">${t} <span class="tabular">${c}</span></button>`).join('')}</div></div>
+    ${lista.length ? `<div class="tabla-env"><table class="tabla-seg"><thead><tr><th>Prio.</th><th>Código</th><th>Tipo</th><th>Lugar</th><th>${f === 'cerradas' ? 'Cierre' : 'Tiempo'}</th><th>Recursos</th><th>1.ª llegada</th></tr></thead><tbody>
+    ${lista.map((i) => { const as = E.d.asignaciones.filter((a) => a.incidencia_id === i.id && (a.activo || i.estado === 'Cerrada'));
+      return `<tr class="${pendiente(i) ? 'fila-pend' : ''}${E.sel === i.id ? ' fila-sel' : ''}" data-fila-inc="${i.id}">
+        <td>${prio(i.prioridad)}</td><td><button class="enlace" type="button" data-sel="${i.id}">${codInc(i)}</button></td>
+        <td><strong>${esc(i.tipo)}</strong>${i.subtipo ? `<br><span class="tenue">${esc(i.subtipo)}</span>` : ''}</td>
+        <td>${esc(i.lugar)}${i.lat == null ? ' <span class="chip">Sin ubicar</span>' : ''}</td>
+        <td class="tabular">${i.estado === 'Cerrada' ? hora(i.cerrada) : crono(i.hora, pendiente(i) ? (i.prioridad === 1 ? 60 : 180) : null)}</td>
+        <td class="chips">${as.length ? as.map((a) => { const r = porId('recursos', a.recurso_id); return r ? `<span class="chip e-${cls(a.activo ? r.estado : 'Cerrada')}" title="${esc(r.servicio)}">${esc(r.indicativo)}${a.activo ? ` · ${esc(r.estado)}` : ''}${a.activo && !a.recibido && r.estado === 'Activado' ? ' · sin acuse' : ''}</span>` : ''; }).join('') : '<span class="chip chip--alerta">Sin recurso</span>'}</td>
+        <td class="tabular">${dur(tRespuesta(i))}</td></tr>`; }).join('')}
+    </tbody></table></div>` : `<p class="vacio">${f === 'pendientes' ? 'Todas las incidencias tienen recurso.' : f === 'cerradas' ? 'Ninguna incidencia cerrada.' : 'Sin incidencias activas. Las llamadas nuevas aparecerán aquí.'}</p>`}`;
+}
+
+function limpiarRecepcion(f = document.getElementById('f-nueva')) {
+  E.nueva = null; if (E.modo?.tipo === 'nueva') E.modo = null;
+  f?.reset(); E.capas?.temp.clearLayers();
+  const g = document.getElementById('geo-resultados'); if (g) g.innerHTML = '';
+  const e = document.getElementById('geo-estado'); if (e) { e.textContent = 'Escribe la dirección y pulsa Intro: se marca sola en el mapa.'; e.dataset.estado = ''; }
+  const c = document.getElementById('crono-llamada'); if (c) c.textContent = 'En espera';
+  document.activeElement?.blur?.();
+}
+
+// Inicio de la llamada: el primer dato que se escribe pone en marcha el cronómetro
+
+function empezarLlamada() {
+  if (E.nueva?.llamada) return;
+  E.nueva = { ...(E.nueva || {}), llamada: new Date().toISOString() };
+  const c = document.getElementById('crono-llamada'); if (c) c.innerHTML = crono(E.nueva.llamada, 120);
+}
+
+// ---------- Localización con el buscador de direcciones de OpenStreetMap (Nominatim)
+
+async function geo(url) {
+  const espera = 1100 - (Date.now() - (E.geoUltimo || 0)); // como máximo una petición por segundo
+  if (espera > 0) await new Promise((r) => setTimeout(r, espera));
+  E.geoUltimo = Date.now();
+  const r = await fetch(url, { headers: { Accept: 'application/json' } });
+  if (!r.ok) throw new Error('El buscador de direcciones no responde. Marca el punto en el mapa.');
+  return r.json();
+}
+
+function etiquetaDir(x) {
+  const a = x.address || {};
+  const via = [a.road || a.pedestrian || a.footway || a.square || a.path || a.neighbourhood || x.name, a.house_number].filter(Boolean).join(', ');
+  const sitio = a.city || a.town || a.village || a.municipality || a.county || '';
+  return [via || (x.display_name || '').split(',')[0], sitio].filter(Boolean).join(', ');
+}
+
+async function buscarDireccion(texto) {
+  const p = new URLSearchParams({ format: 'jsonv2', q: texto, countrycodes: 'es', limit: '5', addressdetails: '1', 'accept-language': 'es' });
+  if (E.mapa) { const b = E.mapa.getBounds().pad(1.5); p.set('viewbox', [b.getWest(), b.getNorth(), b.getEast(), b.getSouth()].map((v) => v.toFixed(4)).join(',')); }
+  return (await geo(`https://nominatim.openstreetmap.org/search?${p}`)).map((x) => ({ lat: +(+x.lat).toFixed(6), lng: +(+x.lon).toFixed(6), texto: etiquetaDir(x), completo: x.display_name }));
+}
+
+async function direccionDe(lat, lng) {
+  const p = new URLSearchParams({ format: 'jsonv2', lat, lon: lng, zoom: '18', addressdetails: '1', 'accept-language': 'es' });
+  try { const x = await geo(`https://nominatim.openstreetmap.org/reverse?${p}`); return x?.address ? etiquetaDir(x) : null; } catch { return null; }
+}
+
+function estadoGeo(texto, tipo = '') { const e = document.getElementById('geo-estado'); if (e) { e.textContent = texto; e.dataset.estado = tipo; } }
+
+async function localizar(f = document.getElementById('f-nueva'), silencioso = false) {
+  const texto = f?.lugar.value.trim();
+  if (!texto || texto.length < 3) { if (!silencioso) estadoGeo('Escribe al menos la calle y el municipio.', 'mal'); return; }
+  empezarLlamada();
+  E.nueva = { ...(E.nueva || {}), buscado: texto };
+  estadoGeo('Buscando la dirección…');
+  let res;
+  try { res = await buscarDireccion(texto); } catch (e) { estadoGeo(e.message, 'mal'); return; }
+  const cont = document.getElementById('geo-resultados');
+  if (!res.length) { estadoGeo('No se encuentra. Revisa la dirección o marca el punto en el mapa.', 'mal'); if (cont) cont.innerHTML = ''; return; }
+  ubicarNueva(res[0].lat, res[0].lng, `Localizada: ${res[0].texto}`);
+  if (cont) cont.innerHTML = res.length > 1 ? `<p class="tenue">¿No es esa? Otras coincidencias:</p><ul>${res.slice(1).map((x) => `<li><button class="enlace" type="button" data-geo="${x.lat},${x.lng}" title="${esc(x.completo)}">${esc(x.texto)}</button></li>`).join('')}</ul>` : '';
+}
+
+function ubicarNueva(lat, lng, texto) {
+  E.nueva = { ...(E.nueva || {}), lat, lng };
+  estadoGeo(texto || 'Ubicación marcada en el mapa', 'ok');
+  pintarMarcaNueva();
+  if (E.mapa) E.mapa.flyTo([lat, lng], Math.max(E.mapa.getZoom(), 17), { duration: 0.5 });
+}
+
+function pintarMarcaNueva() {
+  if (!E.capas || E.nueva?.lat == null) return;
+  E.capas.temp.clearLayers();
+  const m = L.marker([E.nueva.lat, E.nueva.lng], { draggable: true, icon: icono('<span class="mk mk--nueva" title="Nueva incidencia: arrastra para ajustar">+</span>'), zIndexOffset: 2000, title: 'Nueva incidencia (arrastra para ajustar)' }).addTo(E.capas.temp);
+  m.on('dragend', async () => { const { lat, lng } = m.getLatLng(); E.nueva = { ...E.nueva, lat: +lat.toFixed(6), lng: +lng.toFixed(6) }; estadoGeo('Punto ajustado. Buscando la dirección…', 'ok'); const t = await direccionDe(E.nueva.lat, E.nueva.lng); estadoGeo(t ? `Punto ajustado: ${t}` : 'Punto ajustado', 'ok'); });
+}
+
+function regionPorServicio() {
+  const st = estadisticas();
+  if (!st.porServicio.length) return '<p class="vacio">Sin recursos.</p>';
+  return `<table><thead><tr><th>Servicio</th><th>Libres</th><th>Ocupados</th><th>Fuera</th><th>En servicio</th></tr></thead><tbody>
+  ${st.porServicio.map((x) => `<tr><td><strong>${esc(x.e)}</strong> <span class="tenue tabular">${x.total}</span></td><td class="tabular">${x.libres}</td><td class="tabular">${x.ocupados}</td><td class="tabular">${x.fuera}</td>
+    <td class="chips">${E.d.recursos.filter((r) => r.servicio === x.e && ocupado(r)).map((r) => { const a = asigDeRecurso(r.id), i = a && porId('incidencias', a.incidencia_id); return `<button class="chip chip--boton e-${cls(r.estado)}" type="button" data-ir="recursos:${r.id}" title="${esc(r.tipo)}${i ? ` · ${codInc(i)} ${i.lugar}` : ''}">${esc(r.indicativo)} · ${esc(r.estado)}</button>`; }).join('') || '<span class="tenue">—</span>'}</td></tr>`).join('')}
+  </tbody></table>`;
+}
+
+function regionRecursosZona() {
+  const grupos = [...sectores(), ''].map((s) => [s, E.d.recursos.filter((r) => (r.sector || '') === s && r.estado !== 'Fuera de servicio')]).filter(([, l]) => l.length);
+  if (!grupos.length) return '<p class="vacio">Sin recursos.</p>';
+  return grupos.map(([s, l]) => `<h4 class="sub">${esc(s || 'Sin sector')} <span class="tabular">${l.length}</span></h4><ul class="lista">${l.map((r) => {
+    const a = asigDeRecurso(r.id), i = a && porId('incidencias', a.incidencia_id);
+    return `<li><div class="lin"><button class="rec__nombre" type="button" data-ir="recursos:${r.id}">${esc(r.indicativo)}</button><span class="tenue crece">${esc(r.servicio)} · ${esc(r.tipo)}</span>
+      ${puedeEditar() ? `<select class="mini e-${cls(r.estado)}" data-cambiar="recursos:${r.id}:estado" aria-label="Estado de ${esc(r.indicativo)}">${opciones(L_EST_REC, r.estado)}</select>` : est(r.estado)}${crono(r.estado_desde)}</div>
+      ${i ? `<button class="rec__inc" type="button" data-sel="${i.id}">${prio(i.prioridad)} ${codInc(i)} · ${esc(i.lugar)}</button>` : ''}</li>`; }).join('')}</ul>`).join('');
+}
+
+function estadisticas() {
+  const inc = E.d.incidencias, as = E.d.asignaciones, ahora = new Date().toISOString();
+  const prom = (l) => (l.length ? l.reduce((a, b) => a + b, 0) / l.length : null);
+  const mediana = (l) => { if (!l.length) return null; const o = [...l].sort((a, b) => a - b), m = Math.floor(o.length / 2); return o.length % 2 ? o[m] : (o[m - 1] + o[m]) / 2; };
+  const valido = (x) => x != null && x >= 0;
+  const gestion = inc.filter((i) => i.llamada).map((i) => entre(i.llamada, i.hora)).filter(valido);
+  const activacion = inc.map((i) => { const p = as.filter((a) => a.incidencia_id === i.id).map((a) => a.activado).sort()[0]; return p ? entre(i.hora, p) : null; }).filter(valido);
+  const llegada = as.filter((a) => a.en_lugar).map((a) => entre(a.activado, a.en_lugar)).filter(valido);
+  const respuesta = inc.map(tRespuesta).filter(valido);
+  const porTipo = L_TIPOS_INC.map((t) => ({ e: t, v: inc.filter((i) => i.tipo === t).length })).filter((x) => x.v).sort((a, b) => b.v - a.v);
+  const dsp = dispActual();
+  const ini = new Date(Math.min(new Date(dsp?.inicio || Date.now()).getTime(), ...inc.map((i) => new Date(i.hora).getTime()))); ini.setMinutes(0, 0, 0);
+  const fin = dsp?.fin ? new Date(dsp.fin) : new Date();
+  const horas = [];
+  for (let h = ini.getTime(); h <= fin.getTime() && horas.length < 96; h += 3600000) horas.push({ e: fmtHora.format(new Date(h)), v: inc.filter((i) => { const t = new Date(i.hora).getTime(); return t >= h && t < h + 3600000; }).length });
+  const durA = (a) => entre(a.activado, a.fin || ahora) || 0;
+  const servicioDe = (a) => porId('recursos', a.recurso_id)?.servicio;
+  const llegadaServ = SERVICIOS.map((sv) => { const l = as.filter((a) => a.en_lugar && servicioDe(a) === sv).map((a) => entre(a.activado, a.en_lugar)).filter(valido); return { e: sv, v: prom(l), n: l.length }; }).filter((x) => x.n);
+  const porServicio = SERVICIOS.map((sv) => { const rs = E.d.recursos.filter((r) => r.servicio === sv); const asg = as.filter((a) => servicioDe(a) === sv);
+    return { e: sv, total: rs.length, libres: rs.filter((r) => r.estado === 'Disponible').length, ocupados: rs.filter(ocupado).length, fuera: rs.filter((r) => r.estado === 'Fuera de servicio').length, servicios: asg.length, tiempo: asg.reduce((s, a) => s + durA(a), 0) }; }).filter((x) => x.total);
+  const porRecurso = E.d.recursos.map((r) => { const l = as.filter((a) => a.recurso_id === r.id); return { r, n: l.length, t: l.reduce((s, a) => s + durA(a), 0), lleg: prom(l.filter((a) => a.en_lugar).map((a) => entre(a.activado, a.en_lugar)).filter(valido)) }; })
+    .sort((a, b) => b.n - a.n || b.t - a.t);
+  return { gestion, activacion, llegada, respuesta, porTipo, horas, llegadaServ, porServicio, porRecurso, prom, mediana };
+}
+
+// Barras horizontales de una sola serie, con etiqueta y valor escritos
+
+function barras(titulo, datos, fmt = (v) => String(v ?? '—')) {
+  if (!datos.length) return `<figure class="grafico"><figcaption>${esc(titulo)}</figcaption><p class="tenue">Sin datos todavía.</p></figure>`;
+  const max = Math.max(1e-9, ...datos.map((d) => d.v || 0));
+  return `<figure class="grafico"><figcaption>${esc(titulo)}</figcaption><div class="barras">${datos.map((d) => `<div class="barras__fila" title="${esc(d.e)}: ${esc(fmt(d.v))}">
+    <span class="barras__etq">${esc(d.e)}</span><span class="barras__pista"><span class="barras__barra" style="width:${Math.max(1.5, ((d.v || 0) / max) * 100)}%"></span></span><span class="barras__val tabular">${esc(fmt(d.v))}</span></div>`).join('')}</div></figure>`;
+}
+// Columnas por hora, con tabla equivalente para lectores de pantalla
+
+function columnas(titulo, datos) {
+  if (!datos.length) return '';
+  const max = Math.max(1, ...datos.map((d) => d.v));
+  const paso = Math.ceil(datos.length / 12);
+  return `<figure class="grafico"><figcaption>${esc(titulo)}</figcaption>
+    <div class="columnas" aria-hidden="true">${datos.map((d, i) => `<div class="columnas__col" title="${esc(d.e)}: ${d.v}"><span class="columnas__val tabular">${d.v || ''}</span><span class="columnas__barra" style="height:${(d.v / max) * 100}%"></span><span class="columnas__etq tabular">${i % paso === 0 ? esc(d.e) : ''}</span></div>`).join('')}</div>
+    <table class="oculto"><caption>${esc(titulo)}</caption><tbody>${datos.map((d) => `<tr><th>${esc(d.e)}</th><td>${d.v}</td></tr>`).join('')}</tbody></table></figure>`;
+}
+
+function kpisTiempos(st) {
+  const k = (t, l, d) => `<div class="kpi"><b class="tabular">${dur(st.prom(l))}</b><span>${t}</span><small class="tenue">${l.length ? `mediana ${dur(st.mediana(l))} · ${l.length} casos` : 'sin datos'} · ${d}</small></div>`;
+  return `<div class="kpis kpis--4">${k('Gestión de la llamada', st.gestion, 'llamada → alta')}${k('Activación', st.activacion, 'alta → primer recurso')}${k('Llegada', st.llegada, 'activación → en lugar')}${k('Respuesta total', st.respuesta, 'alta → primera llegada')}</div>`;
+}
+
+function graficosResumen() {
+  const st = estadisticas();
+  return `${kpisTiempos(st)}<div class="graficos">${barras('Incidencias por tipo', st.porTipo)}${columnas('Incidencias por hora', st.horas)}</div>`;
+}
+
+function vistaEstadisticas() {
+  if (!E.disp) return sinDisp();
+  return `<div class="vista"><div class="cabeza"><h2>Estadísticas del dispositivo</h2><span class="tenue">Se actualizan en directo</span></div><div data-region="estadisticas">${regionEstadisticas()}</div></div>`;
+}
+
+function regionEstadisticas() {
+  const st = estadisticas();
+  return `${kpisTiempos(st)}
+    <div class="caja caja__cuerpo graficos">${barras('Incidencias por tipo', st.porTipo)}${columnas('Incidencias por hora', st.horas)}</div>
+    <div class="caja caja__cuerpo graficos">${barras('Tiempo medio de llegada por servicio', st.llegadaServ, dur)}${barras('Servicios realizados por recurso', st.porRecurso.filter((x) => x.n).slice(0, 12).map((x) => ({ e: x.r.indicativo, v: x.n })))}</div>
+    <div class="dos">
+      <div class="caja tabla-env" tabindex="0" role="region" aria-label="Estadísticas por servicio"><div class="caja__cab"><h3>Por servicio</h3></div><table><thead><tr><th>Servicio</th><th>Recursos</th><th>Servicios</th><th>Tiempo ocupado</th><th>Libres ahora</th></tr></thead><tbody>
+        ${st.porServicio.map((x) => `<tr><td><strong>${esc(x.e)}</strong></td><td class="tabular">${x.total}</td><td class="tabular">${x.servicios}</td><td class="tabular">${dur(x.tiempo)}</td><td class="tabular">${x.libres}</td></tr>`).join('')}</tbody></table></div>
+      <div class="caja tabla-env" tabindex="0" role="region" aria-label="Estadísticas por recurso"><div class="caja__cab"><h3>Por recurso</h3></div><table><thead><tr><th>Recurso</th><th>Servicio</th><th>Servicios</th><th>Llegada media</th><th>Tiempo ocupado</th></tr></thead><tbody>
+        ${st.porRecurso.map((x) => `<tr><td><strong>${esc(x.r.indicativo)}</strong></td><td>${esc(x.r.servicio)}</td><td class="tabular">${x.n}</td><td class="tabular">${dur(x.lleg)}</td><td class="tabular">${dur(x.t)}</td></tr>`).join('')}</tbody></table></div>
+    </div>`;
+}
+
+async function abrirInforme(id) {
+  if (id !== E.disp) {
+    E.disp = id; localStorage.setItem('panel-disp', id); E.sel = null; E.vistaMapa = {}; E.ultimoMsj = null;
+    await Promise.all(TABLAS.map(recargar)); suscribir();
+  }
+  document.getElementById('principal').dataset.vista = '';
+  if (location.hash !== '#informe') location.hash = '#informe'; else pintar();
+}
+
+const VISTAS = { sala: vistaSala, mapa: vistaMapa, cecop: vistaCecop, pma: vistaPma, comunicaciones: vistaComunicaciones, incidencias: vistaIncidencias, recursos: vistaRecursos, estadisticas: vistaEstadisticas, victimas: vistaVictimas, bitacora: vistaBitacora, informe: vistaInforme, flota: vistaFlota, dispositivos: vistaDispositivos, usuarios: vistaUsuarios };
 
 function despuesDePintar(v) {
-  if (v === 'sala') {
-    const f = document.getElementById('f-nueva');
-    f?.tipo.addEventListener('change', () => { E.nueva = { ...(E.nueva || {}), tipo: f.tipo.value }; document.getElementById('lista-subtipos').innerHTML = opciones(SUBTIPOS[f.tipo.value]); });
+  const f = document.getElementById('f-nueva');
+  if (f) {
+    f.tipo.addEventListener('change', () => { E.nueva = { ...(E.nueva || {}), tipo: f.tipo.value }; document.getElementById('lista-subtipos').innerHTML = opciones(SUBTIPOS[f.tipo.value]); });
+    f.addEventListener('input', empezarLlamada);
+    f.lugar.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); localizar(f); } });
+    f.lugar.addEventListener('change', () => { if (f.lugar.value.trim() && f.lugar.value.trim() !== E.nueva?.buscado) localizar(f, true); });
   }
-  document.getElementById('imprimir')?.addEventListener('click', () => print());
+  const fr = document.querySelector('[data-form="recursos"]');
+  if (fr) fr.servicio.addEventListener('change', () => { document.getElementById('lista-tipos-rec').innerHTML = opciones(TIPOS_POR_SERVICIO[fr.servicio.value] || []); });
+  document.getElementById('imprimir')?.addEventListener('click', () => {
+    const d = dispActual(), antes = document.title;
+    document.title = `Informe ${d?.nombre || ''} ${fecha(d?.fin || new Date().toISOString()).replace(/\//g, '-')}`.replace(/[^\p{L}\p{N} ._-]/gu, '').trim();
+    print(); setTimeout(() => { document.title = antes; }, 1000);
+  });
+  document.querySelector('details.secundario')?.addEventListener('toggle', (ev) => { E.abrirTriaje = ev.target.open; });
   document.getElementById('filtro-canal')?.addEventListener('change', (ev) => { E.filtroCanal = ev.target.value; pintar(true); });
   document.getElementById('busca-dir')?.addEventListener('input', (ev) => { E.buscaDir = ev.target.value; const r = document.querySelector('[data-region="directorio"]'); if (r) r.innerHTML = regionDirectorio(); });
 }
@@ -1184,21 +1483,20 @@ document.addEventListener('submit', async (ev) => {
 async function crearIncidencia(f) {
   const fila = { dispositivo_id: E.disp };
   for (const [k, v] of new FormData(f)) { const t = String(v).trim(); if (t !== '') fila[k] = NUMEROS.includes(k) ? Number(t) : t; }
-  if (!fila.lugar) { aviso('Indica el lugar de la incidencia.', true); f.lugar.focus(); return; }
+  if (!fila.lugar) { aviso('Indica la dirección o el lugar.', true); f.lugar.focus(); return; }
+  if (E.nueva?.lat == null && fila.lugar && fila.lugar !== E.nueva?.buscado) await localizar(f, true);
   if (E.nueva?.lat != null) Object.assign(fila, { lat: E.nueva.lat, lng: E.nueva.lng });
+  if (E.nueva?.llamada) fila.llamada = E.nueva.llamada;
   const btn = f.querySelector('button[type=submit]'); btn.disabled = true;
   const r = await intenta(() => E.motor.crear('incidencias', fila), 'Incidencia creada');
   btn.disabled = false;
   if (!r) return;
-  E.nueva = null; f.reset(); E.capas?.temp.clearLayers();
-  const b = f.querySelector('[data-marcar-nueva]'); if (b) b.textContent = 'Marcar en el mapa';
-  document.activeElement?.blur?.();
-  E.sel = r.id;
+  limpiarRecepcion(f);
+  E.sel = r.id; E.servAsig = 'recomendados';
   await recargarTras('incidencias');
   document.querySelector('[data-asignar]')?.focus();
 }
 
-// Cerrar: los recursos que siguen asignados quedan libres (Disponible) y sus tiempos se cierran
 async function cerrarIncidencia(id) {
   const recs = asigActivas(id).map((a) => porId('recursos', a.recurso_id)).filter(Boolean);
   if (recs.length && !confirm(`Al cerrar ${codInc(porId('incidencias', id))} quedarán disponibles: ${recs.map((r) => r.indicativo).join(', ')}. ¿Cerrar la incidencia?`)) { pintar(true); return; }
@@ -1217,6 +1515,9 @@ async function evacuar(f) {
 
 document.addEventListener('change', async (ev) => {
   const el = ev.target;
+  if ('filtroAsig' in el.dataset) { E.servAsig = el.value; el.blur(); pintar(true); return; }
+  if ('filtroServ' in el.dataset) { E.filtroServ = el.value; el.blur(); pintar(true); return; }
+  if ('informeSel' in el.dataset) { await abrirInforme(Number(el.value)); return; }
   if (el.dataset.cambiar) {
     const [tabla, id, campo] = el.dataset.cambiar.split(':');
     let valor = el.value.trim();
@@ -1244,12 +1545,18 @@ document.addEventListener('change', async (ev) => {
 });
 
 document.addEventListener('click', async (ev) => {
+  const fila = ev.target.closest('[data-fila-inc]');
+  if (fila && !ev.target.closest('button, a, select, input')) { seleccionar(Number(fila.dataset.filaInc)); return; }
   const t = ev.target.closest('button, a'); if (!t) return;
   const ds = t.dataset;
   if (ds.capa) { const c = ds.capa; E.visibles[c] = !E.visibles[c]; t.setAttribute('aria-pressed', E.visibles[c]); if (E.mapa) E.visibles[c] ? E.capas[c].addTo(E.mapa) : E.capas[c].remove(); return; }
   if (ds.dibujar) { const clase = ds.dibujar; E.modo = E.modo?.clase === clase ? null : { tipo: 'dibujo', clase, simbolo: SIMBOLOS[clase][0], puntos: [], nombre: '' }; aplicarModo(); return; }
   if ('marcarNueva' in ds) { E.modo = E.modo?.tipo === 'nueva' ? null : { tipo: 'nueva' }; aplicarModo(); return; }
   if ('cancelarModo' in ds) { E.modo = null; aplicarModo(); return; }
+  if ('localizar' in ds) { localizar(); return; }
+  if (ds.geo) { const [la, ln] = ds.geo.split(',').map(Number); const f = document.getElementById('f-nueva'); if (f) { f.lugar.value = t.textContent; E.nueva = { ...(E.nueva || {}), buscado: t.textContent }; } ubicarNueva(la, ln, `Localizada: ${t.textContent}`); t.closest('li')?.remove(); return; }
+  if ('limpiarNueva' in ds) { limpiarRecepcion(); return; }
+  if (ds.filtroSeg) { E.filtroSeg = ds.filtroSeg; pintar(true); return; }
   if ('deshacer' in ds) { E.modo?.puntos.pop(); aplicarModo(); return; }
   if (t.id === 'encuadrar') { encuadrar(); return; }
   if (ds.sel) { seleccionar(Number(ds.sel)); return; }
@@ -1284,14 +1591,17 @@ document.addEventListener('click', async (ev) => {
     if (await intenta(() => E.motor.cambiarDispositivo(E.disp, { nivel: n }), `${NIVELES[n][1]} activada`)) await recargarTras('dispositivos');
     return;
   }
+  if (ds.informe) { await abrirInforme(Number(ds.informe)); return; }
   if (ds.emitir) { if (await intenta(() => E.motor.cambiar('comunicados', Number(ds.emitir), { estado: 'Emitido' }), 'Comunicado marcado como emitido')) await recargarTras('comunicados'); return; }
   if (ds.copiar) { const c = porId('comunicados', ds.copiar); try { await navigator.clipboard.writeText(`${c.asunto}\n\n${c.texto}`); aviso('Texto copiado'); } catch { aviso('No se pudo copiar. Selecciona el texto a mano.', true); } return; }
   if (ds.altaSitu) { if (await intenta(() => E.motor.cambiar('asistencias', Number(ds.altaSitu), { destino: 'Alta in situ' }), 'Alta in situ registrada')) await recargarTras('asistencias'); return; }
   if (ds.dispActivo) {
     const [id, activo] = ds.dispActivo.split(':').map(Number);
-    if (!activo && !confirm('¿Cerrar el dispositivo? Las unidades móviles dejarán de verlo.')) return;
-    await intenta(() => E.motor.cambiarDispositivo(id, activo ? { activo: true, fin: null } : { activo: false, fin: new Date().toISOString() }), activo ? 'Dispositivo reabierto' : 'Dispositivo cerrado');
-    await recargarTras('dispositivos'); return;
+    if (!activo && !confirm('¿Cerrar el dispositivo? Las unidades de calle dejarán de verlo.')) return;
+    const ok = await intenta(() => E.motor.cambiarDispositivo(id, activo ? { activo: true, fin: null } : { activo: false, fin: new Date().toISOString() }), activo ? 'Dispositivo reabierto' : 'Dispositivo cerrado');
+    await recargarTras('dispositivos');
+    if (ok && !activo && confirm('Dispositivo cerrado. ¿Abrir su informe para descargarlo en PDF?')) await abrirInforme(id);
+    return;
   }
   if (t.id === 'reiniciar-demo') { E.motor.reiniciar(); localStorage.removeItem('panel-disp'); E.sel = null; await cargarTodo(); suscribir(); E.vistaMapa = {}; aviso('Datos de demostración reiniciados'); document.getElementById('principal').dataset.vista = ''; pintar(); }
 });
@@ -1305,11 +1615,11 @@ document.addEventListener('keydown', (ev) => {
   // N: nueva incidencia (fuera de los campos de texto)
   if ((ev.key === 'n' || ev.key === 'N') && !ev.ctrlKey && !ev.metaKey && !ev.altKey && E.usuario && puedeEditar() && !ev.target.closest('input, select, textarea, [contenteditable]')) {
     ev.preventDefault();
-    if (vistaActual() !== 'sala') { location.hash = '#sala'; setTimeout(() => document.querySelector('#f-nueva [name=lugar]')?.focus(), 60); }
-    else document.querySelector('#f-nueva [name=lugar]')?.focus();
+    if (vistaActual() !== 'sala') { location.hash = '#sala'; setTimeout(() => document.querySelector('#f-nueva [name=telefono]')?.focus(), 60); }
+    else document.querySelector('#f-nueva [name=telefono]')?.focus();
   }
 });
-addEventListener('hashchange', () => { if (E.usuario && E.usuario.rol !== 'unidad') { pintar(); document.getElementById('principal')?.focus({ preventScroll: true }); } });
+addEventListener('hashchange', () => { if (vistaActual() === 'comunicaciones') E.noLeidos = 0; if (E.usuario && E.usuario.rol !== 'unidad') { pintar(); document.getElementById('principal')?.focus({ preventScroll: true }); } });
 
 // ---------------------------------------------------------------- inicio
 (async () => {

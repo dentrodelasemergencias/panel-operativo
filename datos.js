@@ -15,6 +15,8 @@ const ORDEN = {
 // Estados de recurso y efecto sobre la asignación activa (igual que en la base de datos)
 export const FASES = { 'En camino': 'en_camino', 'En lugar': 'en_lugar', Traslado: 'traslado', 'En hospital': 'en_hospital' };
 export const LIBRES = ['Disponible', 'Regreso', 'Fuera de servicio'];
+export const SERVICIOS = ['Sanitario', 'Bomberos', 'Policía', 'Protección Civil', 'Servicios municipales', 'Mando', 'Logística', 'Otros'];
+export const servicioPorTipo = (t) => (['SVB', 'SVA', 'SVAE', 'Equipo a pie', 'Moto', 'Puesto sanitario'].includes(t) ? 'Sanitario' : t === 'Bomberos' ? 'Bomberos' : t === 'Policía' ? 'Policía' : t === 'Protección Civil' ? 'Protección Civil' : ['Mando', 'PMA'].includes(t) ? 'Mando' : t === 'Logística' ? 'Logística' : 'Otros');
 export const ESTADOS_UNIDAD = ['En camino', 'En lugar', 'Traslado', 'En hospital', 'Regreso', 'Disponible', 'Fuera de servicio'];
 
 const traducir = (msg = '') => {
@@ -24,7 +26,7 @@ const traducir = (msg = '') => {
   if (/asignaciones_una_activa|ya está asignado/i.test(msg)) return 'Ese recurso ya está asignado a otra incidencia. Libéralo antes de reasignarlo.';
   if (/recursos_usuario_activo/i.test(msg)) return 'Esa cuenta ya está vinculada a otro recurso de este dispositivo.';
   if (/duplicate key|unique/i.test(msg)) return 'Ya existe un registro con ese identificador en este dispositivo.';
-  if (/^(No puedes|Solo el coordinador|Esta cuenta|Estado no permitido|Posición no válida)/.test(msg)) return msg;
+  if (/^(No puedes|Solo el coordinador|Esta cuenta|Estado no permitido|Posición no válida|El mensaje|Prioridad no válida)/.test(msg)) return msg;
   if (/check constraint/i.test(msg)) return 'Algún dato no tiene el formato permitido.';
   if (/Failed to fetch|NetworkError/i.test(msg)) return 'Sin conexión con el servidor. Revisa la red e inténtalo de nuevo.';
   return msg || 'Error desconocido.';
@@ -92,12 +94,13 @@ async function motorSupabase() {
 }
 
 // ---------------------------------------------------------------- Demostración
-const CLAVE = 'panel-operativo-demo-v4';
+const CLAVE = 'panel-operativo-demo-v5';
 const USUARIOS_DEMO = [
   { id: 'u-coord', email: 'coordinacion@demo.es', clave: 'demo1234', nombre: 'Jefatura de sala (demo)', rol: 'coordinador' },
   { id: 'u-oper', email: 'operador@demo.es', clave: 'demo1234', nombre: 'Operador 1 (demo)', rol: 'operador' },
   { id: 'u-cons', email: 'consulta@demo.es', clave: 'demo1234', nombre: 'Consulta (demo)', rol: 'consulta' },
   { id: 'u-unidad', email: 'unidad@demo.es', clave: 'demo1234', nombre: 'SVB-2 (demo)', rol: 'unidad' },
+  { id: 'u-unidad2', email: 'policia@demo.es', clave: 'demo1234', nombre: 'POL-2 (demo)', rol: 'unidad' },
 ];
 const hace = (min) => new Date(Date.now() - min * 60000).toISOString();
 const dentroDe = (dias) => new Date(Date.now() + dias * 86400000).toISOString().slice(0, 10);
@@ -118,31 +121,36 @@ function semilla() {
   ];
   veh.forEach(([indicativo, matricula, tipo, estado, km, itv, seguro], i) => d.vehiculos.push({ id: 200 + i, indicativo, matricula, tipo, estado, km, itv, seguro, notas: '', actualizado: hace(60) }));
   d.repostajes.push({ id: 300, vehiculo_id: 200, fecha: hace(26 * 60), litros: 52.4, importe: 84.36, km: 148100 }, { id: 301, vehiculo_id: 201, fecha: hace(50 * 60), litros: 47.9, importe: 77.12, km: 201300 });
-  // [indicativo, tipo, estado, min en estado, ubicación, dotación, canal, sector, lat, lng, vehículo, fuente, min desde posición, usuario]
+  // [indicativo, servicio, tipo, estado, min en estado, ubicación, dotación, canal, sector, lat, lng, vehículo, fuente, min desde posición, usuario]
   const rec = [
-    ['SVA-1', 'SVA', 'En lugar', 9, 'Plaza de Armas', '1 médico, 1 enfermero, 1 TES', 'Sanitario', 'Sector A', 43.48372, -8.23540, 200, 'Móvil', 0.3, null],
-    ['SVB-1', 'SVB', 'Traslado', 4, 'Hacia hospital', '2 TES', 'Sanitario', null, 43.4880, -8.2262, 201, 'Móvil', 0.2, null],
-    ['SVB-2', 'SVB', 'Disponible', 35, 'Calle Real (base)', '2 TES', 'Sanitario', null, 43.48215, -8.23845, 202, 'Móvil', 0.5, 'u-unidad'],
-    ['PIE-A', 'Equipo a pie', 'Activado', 2, 'Tramo 3, calle Real', '2 socorristas', 'Sanitario', 'Sector B', 43.48140, -8.23995, null, 'Manual', 20, null],
-    ['PIE-B', 'Equipo a pie', 'Disponible', 50, 'Tramo 5, Dolores', '2 socorristas', 'Sanitario', 'Sector B', 43.48050, -8.24205, null, 'Manual', 50, null],
-    ['BOM-1', 'Bomberos', 'En camino', 3, 'Desde parque', '1 jefe de dotación, 4 bomberos', 'Mando', null, 43.4868, -8.2300, null, 'Móvil', 0.4, null],
-    ['POL-1', 'Policía', 'En lugar', 14, 'Cruce Real / Iglesia', '2 agentes', 'Mando', 'Sector A', 43.48095, -8.24120, null, 'Manual', 14, null],
-    ['PMA', 'PMA', 'En lugar', 120, 'Plaza de Armas', '1 coordinador, 2 TES', 'Mando', null, 43.48335, -8.23460, null, 'Manual', 120, null],
-    ['LOG-1', 'Logística', 'Fuera de servicio', 60, 'Base logística', '1 técnico', 'Logística', null, 43.48460, -8.23310, 204, 'Manual', 60, null],
+    ['SVA-1', 'Sanitario', 'SVA', 'En lugar', 9, 'Plaza de Armas', '1 médico, 1 enfermero, 1 TES', 'Sanitario', 'Sector A', 43.48372, -8.23540, 200, 'Móvil', 0.3, null],
+    ['SVB-1', 'Sanitario', 'SVB', 'Traslado', 4, 'Hacia hospital', '2 TES', 'Sanitario', null, 43.4880, -8.2262, 201, 'Móvil', 0.2, null],
+    ['SVB-2', 'Sanitario', 'SVB', 'Disponible', 35, 'Calle Real (base)', '2 TES', 'Sanitario', null, 43.48215, -8.23845, 202, 'Móvil', 0.5, 'u-unidad'],
+    ['PC-1', 'Protección Civil', 'Equipo de apoyo a pie', 'Activado', 2, 'Tramo 3, calle Real', '3 voluntarios', 'Logística', 'Sector B', 43.48140, -8.23995, null, 'Manual', 20, null],
+    ['PC-2', 'Protección Civil', 'Vehículo de intervención', 'Disponible', 50, 'Tramo 5, Dolores', '2 voluntarios', 'Logística', 'Sector B', 43.48050, -8.24205, null, 'Manual', 50, null],
+    ['BUL-1', 'Bomberos', 'Bomba urbana ligera', 'En camino', 3, 'Desde el parque', '1 jefe de dotación, 4 bomberos', 'Mando', null, 43.4868, -8.2300, null, 'Móvil', 0.4, null],
+    ['POL-1', 'Policía', 'Patrulla Policía Local', 'En lugar', 14, 'Cruce Real / Iglesia', '2 agentes', 'Mando', 'Sector A', 43.48095, -8.24120, null, 'Manual', 14, null],
+    ['PMA', 'Mando', 'Puesto de mando avanzado', 'En lugar', 120, 'Plaza de Armas', 'Director del PMA y 2 técnicos', 'Mando', null, 43.48335, -8.23460, null, 'Manual', 120, null],
+    ['LOG-1', 'Logística', 'Furgón logístico', 'Fuera de servicio', 60, 'Base logística', '1 técnico', 'Logística', null, 43.48460, -8.23310, 204, 'Manual', 60, null],
+    ['BRP-1', 'Bomberos', 'Bomba rural pesada', 'Disponible', 180, 'Parque de bomberos', '1 jefe de dotación, 3 bomberos', 'Mando', null, 43.4905, -8.2265, null, 'Manual', 180, null],
+    ['POL-2', 'Policía', 'Patrulla Policía Local', 'Disponible', 25, 'Cantón de Molíns', '2 agentes', 'Mando', null, 43.48300, -8.23700, null, 'Móvil', 0.6, 'u-unidad2'],
+    ['GC-1', 'Policía', 'Patrulla Guardia Civil', 'Disponible', 90, 'Acceso norte', '2 agentes', 'Mando', null, 43.4920, -8.2390, null, 'Manual', 90, null],
+    ['MUN-1', 'Servicios municipales', 'Brigada de obras', 'Disponible', 120, 'Almacén municipal', '3 operarios', 'Logística', null, 43.4855, -8.2280, null, 'Manual', 120, null],
+    ['JEF-1', 'Mando', 'Jefe de intervención', 'En lugar', 9, 'Plaza de Armas', 'Oficial de bomberos', 'Mando', 'Sector A', 43.48360, -8.23490, null, 'Móvil', 0.8, null],
   ];
-  rec.forEach(([indicativo, tipo, estado, mEst, ubicacion, dotacion, canal, sector, lat, lng, vehiculo_id, pos_fuente, mPos, usuario_id], i) => d.recursos.push({
-    id: i + 1, dispositivo_id: 1, indicativo, tipo, estado, estado_desde: hace(mEst), ubicacion, dotacion, canal, sector, lat, lng, vehiculo_id, pos_fuente, pos_hora: hace(mPos), pos_precision: pos_fuente === 'Móvil' ? 8 : null, usuario_id, actualizado: hace(mEst) }));
+  rec.forEach(([indicativo, servicio, tipo, estado, mEst, ubicacion, dotacion, canal, sector, lat, lng, vehiculo_id, pos_fuente, mPos, usuario_id], i) => d.recursos.push({
+    id: i + 1, dispositivo_id: 1, indicativo, servicio, tipo, estado, estado_desde: hace(mEst), ubicacion, dotacion, canal, sector, lat, lng, vehiculo_id, pos_fuente, pos_hora: hace(mPos), pos_precision: pos_fuente === 'Móvil' ? 8 : null, usuario_id, actualizado: hace(mEst) }));
   // [min, lugar, tipo, subtipo, prio, descripción, estado, lat, lng, origen, comunicante, afectados, sector]
   const inc = [
-    [95, 'Calle Real, 20', 'Sanitaria', 'Golpe de calor', 2, 'Mareo por calor en zona de público.', 'Cerrada', 43.48190, -8.23890, 'Radio', 'PIE-A', 1, null],
+    [95, 'Calle Real, 20', 'Sanitaria', 'Golpe de calor', 2, 'Mareo por calor en zona de público.', 'Cerrada', 43.48190, -8.23890, 'Radio', 'PC-1', 1, null],
     [52, 'Tramo 3', 'Extravío', 'Menor extraviado', 2, 'Menor separado de su familia; localizado y entregado.', 'Cerrada', 43.48120, -8.24020, 'Presencial', 'Voluntariado', 1, 'Sector B'],
     [11, 'Plaza de Armas, grada norte', 'Rescate', 'Derrumbe de estructura', 1, 'Cede una grada desmontable. Varias personas en el suelo, alguna atrapada.', 'En curso', 43.48380, -8.23550, 'Llamada', 'Organización del evento', 6, 'Sector A'],
     [8, 'Cruce Real / Iglesia', 'Seguridad', 'Aglomeración', 2, 'Avalancha de público hacia la plaza. Se pide cortar el paso.', 'En curso', 43.48095, -8.24120, 'Radio', 'POL-1', null, 'Sector A'],
-    [3, 'Tramo 3', 'Sanitaria', 'Traumatismo', 3, 'Herida en mano al apartar vallas.', 'En curso', 43.48150, -8.23975, 'Radio', 'PIE-A', 1, 'Sector B'],
+    [3, 'Tramo 3', 'Logística', 'Suministro', 3, 'Vallas caídas en el recorrido; hay que retirarlas.', 'En curso', 43.48150, -8.23975, 'Radio', 'PC-1', null, 'Sector B'],
     [2, 'Calle Concepción Arenal, 12', 'Incendio', 'Conato', 2, 'Humo en bajo comercial cercano a la zona.', 'Abierta', 43.48420, -8.23380, 'Llamada', 'Particular (teléfono en registro de llamadas)', null, null],
   ];
   inc.forEach(([min, lugar, tipo, subtipo, prioridad, descripcion, estado, lat, lng, origen, comunicante, afectados, sector], i) => d.incidencias.push({
-    id: i + 1, dispositivo_id: 1, hora: hace(min), lugar, tipo, subtipo, prioridad, descripcion, estado, lat, lng, origen, comunicante, afectados, sector, cerrada: estado === 'Cerrada' ? hace(min - 20) : null, actualizado: hace(min) }));
+    id: i + 1, dispositivo_id: 1, hora: hace(min), llamada: origen === 'Llamada' ? hace(min + 1.5) : null, telefono: null, lugar, tipo, subtipo, prioridad, descripcion, estado, lat, lng, origen, comunicante, afectados, sector, cerrada: estado === 'Cerrada' ? hace(min - 20) : null, actualizado: hace(min) }));
   // Asignaciones con sus tiempos
   const asg = (id, inc, rec, act, cam, lug, tras, hosp, fin) => d.asignaciones.push({ id, dispositivo_id: 1, incidencia_id: inc, recurso_id: rec, activado: hace(act), en_camino: cam != null ? hace(cam) : null, en_lugar: lug != null ? hace(lug) : null, traslado: tras != null ? hace(tras) : null, en_hospital: hosp != null ? hace(hosp) : null, fin: fin != null ? hace(fin) : null, activo: fin == null, actualizado: hace(1) });
   asg(500, 1, 4, 94, 93, 89, null, null, 76);
@@ -190,13 +198,13 @@ function semilla() {
   const pue = [['CECOP', 'Director del plan', 'Jefatura de guardia (demo)', 'Ayuntamiento', 'Teléfono CECOP', 'Mando', null], ['CECOP', 'Jefe de sala', 'Operador 1 (demo)', 'Ayuntamiento', null, 'Mando', null],
     ['PMA', 'Director del PMA', 'Oficial de servicio', 'Policía Local', 'P-10', 'Mando', null], ['PMA', 'Jefe sanitario', 'SVA-1', 'Servicio sanitario', 'SVA-1', 'Sanitario', null],
     ['PMA', 'Jefe de seguridad', 'POL-1', 'Policía Local', 'POL-1', 'Mando', null], ['PMA', 'Jefe de logística', 'PC-1', 'Protección Civil', 'PC-1', 'Logística', null],
-    ['Sector', 'Jefe de sector', 'SVA-1', 'Servicio sanitario', 'SVA-1', 'Sanitario', 'Sector A'], ['Sector', 'Jefe de sector', 'PIE-B', 'Voluntariado', 'PIE-B', 'Sanitario', 'Sector B']];
+    ['Sector', 'Jefe de sector', 'SVA-1', 'Servicio sanitario', 'SVA-1', 'Sanitario', 'Sector A'], ['Sector', 'Jefe de sector', 'PC-2', 'Protección Civil', 'PC-2', 'Logística', 'Sector B']];
   pue.forEach(([ambito, funcion, titular, organismo, contacto, canal, sector]) => d.puestos.push({ id: ++d.seq, dispositivo_id: 1, ambito, funcion, titular, organismo, contacto, canal, sector, actualizado: hace(60) }));
   const can = [['Mando', 'TETRA', 'TG mando (demo)', 'CECOP, PMA y jefes de organismo', 'Todos'], ['Sanitario', 'DMR', 'TG 2', 'Recursos sanitarios y PMA', 'Servicio sanitario'],
     ['Logística', 'DMR', 'TG 3', 'Logística y voluntariado', 'Protección Civil'], ['Teléfono CECOP', 'Telefonía', 'Número de la sala (demo)', 'Respaldo si cae la radio', 'Ayuntamiento']];
   can.forEach(([nombre, sistema, identificador, uso, organismo]) => d.canales.push({ id: ++d.seq, dispositivo_id: 1, nombre, sistema, identificador, uso, organismo, actualizado: hace(120) }));
   const men = [[10, 'PMA', 'CECOP', 'Mando', 'Emergencia', 'Derrumbe de grada en Plaza de Armas, al menos 6 afectados.', 3], [6, 'PMA', 'CECOP', 'Mando', 'Urgente', 'Solicito segunda SVA al PMA.', 3],
-    [4, 'SVB-1', 'PMA', 'Sanitario', 'Rutina', 'Salgo con tarjeta T-0001 hacia hospital de referencia.', 3], [2, 'CECOP', 'BOM-1', 'Mando', 'Urgente', 'Desvíese a Concepción Arenal 12 tras la plaza: humo en bajo comercial.', 6]];
+    [4, 'SVB-1', 'PMA', 'Sanitario', 'Rutina', 'Salgo con tarjeta T-0001 hacia hospital de referencia.', 3], [2, 'Sala', 'BRP-1', 'Mando', 'Urgente', 'Prepárese para salir a Concepción Arenal 12: humo en bajo comercial.', 6], [1, 'Sala', 'SVB-2', 'Sanitario', 'Rutina', 'Quede en la base de la calle Real.', null]];
   men.forEach(([min, de, para, canal, prioridad, texto, incidencia_id]) => d.mensajes.push({ id: ++d.seq, dispositivo_id: 1, hora: hace(min), de, para, canal, prioridad, texto, incidencia_id, actualizado: hace(min) }));
   const dir = [['Jefatura de guardia', 'Jefe de guardia', 'Bomberos municipales', 'Teléfono de guardia (demo)', 'B-JEFE', ''], ['Sala de coordinación sanitaria', 'Médico coordinador', 'Servicio de urgencias sanitarias', 'Teléfono de coordinación (demo)', '', ''],
     ['Oficial de servicio', 'Oficial', 'Policía Local', 'Teléfono de la jefatura (demo)', 'P-10', ''], ['Jefe de agrupación', 'Jefe', 'Protección Civil', 'Teléfono de la agrupación (demo)', 'PC-1', '']];
@@ -265,10 +273,15 @@ function motorDemo() {
     const a = d.asignaciones.find((x) => x.recurso_id === r.id && x.activo);
     const i = a && d.incidencias.find((x) => x.id === a.incidencia_id);
     const disp = d.dispositivos.find((x) => x.id === r.dispositivo_id);
-    return { recurso: { id: r.id, indicativo: r.indicativo, tipo: r.tipo, estado: r.estado, estado_desde: r.estado_desde, canal: r.canal, sector: r.sector, pos_hora: r.pos_hora },
-      dispositivo: { id: disp.id, nombre: disp.nombre, nivel: disp.nivel },
-      asignacion: a ? { id: a.id, activado: a.activado, en_camino: a.en_camino, en_lugar: a.en_lugar, traslado: a.traslado, en_hospital: a.en_hospital } : null,
-      incidencia: i ? { id: i.id, tipo: i.tipo, subtipo: i.subtipo, prioridad: i.prioridad, lugar: i.lugar, descripcion: i.descripcion, afectados: i.afectados, lat: i.lat, lng: i.lng, hora: i.hora } : null };
+    const companeros = i ? d.asignaciones.filter((x) => x.incidencia_id === i.id && x.activo && x.recurso_id !== r.id).map((x) => d.recursos.find((y) => y.id === x.recurso_id))
+      .map((y) => ({ indicativo: y.indicativo, servicio: y.servicio, estado: y.estado, lat: y.lat, lng: y.lng })).sort((p, q) => p.indicativo.localeCompare(q.indicativo)) : [];
+    const mensajes = d.mensajes.filter((m) => m.dispositivo_id === r.dispositivo_id && ([r.indicativo, 'Todas las unidades'].includes(m.para) || m.de === r.indicativo))
+      .sort((p, q) => q.hora.localeCompare(p.hora)).slice(0, 30).map(({ id, hora, de, para, texto, prioridad }) => ({ id, hora, de, para, texto, prioridad }));
+    return { recurso: { id: r.id, indicativo: r.indicativo, servicio: r.servicio, tipo: r.tipo, estado: r.estado, estado_desde: r.estado_desde, canal: r.canal, sector: r.sector, pos_hora: r.pos_hora, lat: r.lat, lng: r.lng },
+      dispositivo: { id: disp.id, nombre: disp.nombre, nivel: disp.nivel, tipo: disp.tipo },
+      asignacion: a ? { id: a.id, activado: a.activado, recibido: a.recibido || null, en_camino: a.en_camino, en_lugar: a.en_lugar, traslado: a.traslado, en_hospital: a.en_hospital } : null,
+      incidencia: i ? { id: i.id, tipo: i.tipo, subtipo: i.subtipo, prioridad: i.prioridad, lugar: i.lugar, descripcion: i.descripcion, afectados: i.afectados, lat: i.lat, lng: i.lng, hora: i.hora, sector: i.sector } : null,
+      companeros, mensajes };
   };
   const ordenar = (lista, tabla) => { const [col, asc] = ORDEN[tabla]; return [...lista].sort((a, b) => (asc ? 1 : -1) * String(a[col] ?? '').localeCompare(String(b[col] ?? ''), 'es', { numeric: true })); };
   const soloSala = () => { if (!usuario || usuario.rol === 'unidad') throw new Error('Tu rol no permite esta acción.'); };
@@ -297,7 +310,7 @@ function motorDemo() {
     async crear(tabla, fila) {
       exige(tabla === 'vehiculos' ? ['coordinador'] : EDITAN); validar(tabla, fila);
       const n = { id: ++d.seq, ...(DEFECTOS[tabla] || {}), ...(tabla !== 'repostajes' ? { actualizado: ahora() } : { fecha: ahora() }), ...(['incidencias', 'asistencias', 'organismos', 'comunicados', 'diario', 'mensajes'].includes(tabla) ? { hora: ahora() } : {}), ...fila };
-      if (tabla === 'recursos') n.estado_desde = ahora();
+      if (tabla === 'recursos') { n.estado_desde = ahora(); if (!fila.servicio) n.servicio = servicioPorTipo(n.tipo); }
       if (tabla === 'asignaciones') Object.assign(n, { activado: ahora(), activo: true });
       d[tabla].push(n); anotar(tabla, n, 'Alta', fila);
       if (tabla === 'asignaciones') {
@@ -336,6 +349,20 @@ function motorDemo() {
       if (nombre === 'unidad_estado') {
         if (!ESTADOS_UNIDAD.includes(args.nuevo)) throw new Error('Estado no permitido desde la unidad.');
         if (r.estado !== args.nuevo) { cambiarRecurso(r, { estado: args.nuevo }); anotar('recursos', r, 'Cambio', { estado: args.nuevo }); guardar('recursos'); }
+        return servicio();
+      }
+      if (nombre === 'unidad_recibido') {
+        const a = d.asignaciones.find((x) => x.recurso_id === r.id && x.activo);
+        if (a && !a.recibido) { a.recibido = new Date().toISOString(); anotar('asignaciones', a, 'Cambio', { recibido: a.recibido }); guardar('asignaciones'); }
+        return servicio();
+      }
+      if (nombre === 'unidad_mensaje') {
+        const texto = String(args.p_texto || '').trim(), prioridad = args.p_prioridad || 'Rutina';
+        if (!texto || texto.length > 500) throw new Error('El mensaje debe tener entre 1 y 500 caracteres.');
+        if (!['Rutina', 'Urgente', 'Emergencia'].includes(prioridad)) throw new Error('Prioridad no válida.');
+        const a = d.asignaciones.find((x) => x.recurso_id === r.id && x.activo);
+        const n = { id: ++d.seq, dispositivo_id: r.dispositivo_id, hora: new Date().toISOString(), de: r.indicativo, para: 'Sala', canal: 'App', prioridad, texto, incidencia_id: a?.incidencia_id ?? null, actualizado: new Date().toISOString() };
+        d.mensajes.push(n); anotar('mensajes', n, 'Alta', { de: n.de, texto }); guardar('mensajes');
         return servicio();
       }
       if (nombre === 'unidad_posicion') {

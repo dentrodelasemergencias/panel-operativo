@@ -1,18 +1,19 @@
-# Panel operativo · versión 2
+# Panel operativo · versión 3
 
 Panel web para la gestión operativa de emergencias en una central de despacho, un CECOP y un PMA:
 
-- **Despacho:** alta rápida de incidencias (tecla `N`), tipificación, cola de pendientes, asignación de recursos ordenados por distancia, estados por fases con cronómetros y tiempos de respuesta automáticos.
+- **Central (tipo 112):** recepción de llamada con cronómetro (tecla `N`), localización de la dirección que se marca sola en el mapa, tipificación, recursos recomendados por servicio y distancia, acuse de recibo de la unidad, tabla de seguimiento con tiempos y tablero de recursos agrupado por servicio (sanitario, bomberos, policía, Protección Civil, servicios municipales, mando y logística).
 - **Mapa · SITAC:** recursos e incidencias en directo, líneas de asignación, sectores, zonas y símbolos de PMA (triaje, nido de ambulancias, área base, accesos…).
-- **CECOP:** situación operativa (0 a 3), plan activado, dirección, objetivos, organismos, diario de operaciones y comunicados.
-- **PMA:** organigrama de mando, sectores, triaje y evacuación de víctimas sin filiación.
+- **CECOP:** situación operativa (0 a 3), plan, dirección y objetivos; mapa y tabla de seguimiento de recursos por servicio; estadísticas; organismos, diario de operaciones y comunicados.
+- **PMA:** mapa y recursos por sector, organigrama de mando y sectores; triaje y evacuación en un apartado plegable.
+- **Estadísticas:** tiempos de gestión, activación, llegada y respuesta; incidencias por tipo y por hora; llegada media por servicio; actividad por recurso.
 - **Comunicaciones:** registro de mensajes con prioridad, malla de canales (DMR, TETRA, analógico, telefonía) y directorio.
-- **Registros:** incidencias con tiempos, recursos, víctimas, bitácora inalterable e informe imprimible en PDF.
-- **Web móvil de unidades (`movil.html`):** cada ambulancia o equipo ve su servicio, cambia de estado con botones grandes, abre la ruta y envía su posición GPS.
+- **Informe PDF:** de cualquier dispositivo, abierto o cerrado (al cerrar uno se ofrece directamente), con datos generales, tiempos, gráficas, recursos, incidencias con todos sus tiempos, organización, cronología, comunicados, registro de mensajes y víctimas.
+- **App de unidades (`movil.html`, instalable en el móvil):** cada recurso de calle ve su servicio y a los compañeros asignados, acusa recibo, cambia de estado, abre la ruta, ve el mapa, intercambia mensajes con la sala (con mensajes rápidos de petición de apoyo) y comparte su posición GPS.
 
 ## Modo demostración
 
-Mientras `config.js` no tenga los datos de Supabase, el panel funciona con un simulacro ficticio guardado solo en el navegador. Cuentas (contraseña `demo1234`): `coordinacion@demo.es`, `operador@demo.es`, `consulta@demo.es` y `unidad@demo.es` (web móvil, unidad SVB-2).
+Mientras `config.js` no tenga los datos de Supabase, el panel funciona con un simulacro ficticio guardado solo en el navegador. Cuentas (contraseña `demo1234`): `coordinacion@demo.es`, `operador@demo.es`, `consulta@demo.es`, y para la app de unidades `unidad@demo.es` (SVB-2) y `policia@demo.es` (POL-2).
 
 ## Roles
 
@@ -31,7 +32,7 @@ El panel **no admite filiaciones**. Cada víctima se registra solo por su númer
 
 ## Puesta en marcha con Supabase
 
-1. En **SQL Editor**, ejecutar `supabase/esquema.sql` y después `supabase/002_central_cecop_pma.sql` (se pueden repetir sin daño).
+1. En **SQL Editor**, ejecutar por orden `supabase/esquema.sql`, `supabase/002_central_cecop_pma.sql` y `supabase/003_servicios_unidades.sql` (se pueden repetir sin daño).
 2. En **Authentication → Sign In / Providers**, desactivar **Allow new users to sign up**.
 3. En **Authentication → URL Configuration**, poner como *Site URL* la dirección del panel.
 4. Invitar a cada persona o unidad en **Authentication → Users → Add user → Send invitation**. Su cuenta aparece desactivada en **Usuarios** del panel: el coordinador le da el rol y la activa.
@@ -45,13 +46,13 @@ El panel **no admite filiaciones**. Cada víctima se registra solo por su númer
 - **Doble factor (TOTP)** para coordinadores y operadores.
 - **GPS de las unidades:** solo se envía con la web abierta y la pantalla encendida. No sustituye a un sistema de localización de flota (AVL) ni al GPS de las radios.
 - **Procedimiento alternativo en papel** (tarjetas de triaje, hoja de control y libro de radio) por si falla la red o el panel.
-- **Mapa:** las teselas públicas de OpenStreetMap son para uso ligero; para uso intensivo, contratar un proveedor de mapas.
+- **Mapa y direcciones:** las teselas y el buscador de direcciones públicos de OpenStreetMap (Nominatim) son para uso ligero (como máximo una búsqueda por segundo, sin autocompletado). Para una sala con mucho volumen, contratar un proveedor de mapas y geocodificación.
 
 ## Archivos
 
 - `index.html`, `app.js`, `estilos.css`: consola de sala.
-- `movil.html`, `movil.js`: web de las unidades.
+- `movil.html`, `movil.js`, `manifest.webmanifest`, `sw.js`: app de las unidades (instalable).
 - `datos.js`: conexión con Supabase y motor de demostración.
 - `config.js`: nombre, entidad y datos de conexión.
-- `supabase/esquema.sql` y `supabase/002_central_cecop_pma.sql`: base de datos, permisos, disparadores y funciones de la web móvil.
-- Pruebas: 26 + 42 comprobaciones de permisos en PostgreSQL y 51 pruebas de navegador (despacho, móvil, SITAC, PMA, CECOP, comunicaciones, informe, roles y accesibilidad).
+- `supabase/*.sql`: base de datos, permisos, disparadores y funciones de la app de unidades.
+- Pruebas: 52 comprobaciones de permisos en PostgreSQL y 53 pruebas de navegador (central, app de unidades, CECOP, PMA, estadísticas, informe, roles y accesibilidad).
