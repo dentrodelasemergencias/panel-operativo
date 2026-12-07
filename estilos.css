@@ -56,6 +56,9 @@ select.mini { min-height: 28px; padding: 2px 6px; font-size: 12px; width: auto; 
 .acceso__pie a { color: var(--tenue); }
 .acceso__pie a:hover { color: var(--texto); }
 .acceso__marca { display: grid; gap: 0; }
+.acceso__ok { color: #8FE3B5 !important; }
+.enlace { justify-self: start; padding: 2px 0; border: 0; background: none; color: #8DB2FF; text-decoration: underline; cursor: pointer; font-size: 13px; }
+.enlace:disabled { opacity: 0.5; cursor: default; }
 .acceso__marca h1 { margin: 0; font-size: 20px; line-height: 1.2; }
 .acceso__marca p { margin: 2px 0 0; color: var(--tenue); font-size: 13px; }
 .acceso__error { min-height: 20px; margin: 0; color: #FF9B9B; font-weight: 600; font-size: 13px; }

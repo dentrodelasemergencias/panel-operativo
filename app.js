@@ -3,6 +3,12 @@ import { config } from './config.js';
 import { crearMotor, TABLAS, FLOTA } from './datos.js';
 
 const $app = document.getElementById('app');
+// Enlace que llega por correo (invitación o recuperación de contraseña). Se lee antes de que nada toque el ancla.
+const ENLACE = (() => {
+  const h = new URLSearchParams(location.hash.slice(1));
+  const q = new URLSearchParams(location.search);
+  return { tipo: h.get('type') || q.get('type'), error: h.get('error_code') || q.get('error_code') };
+})();
 const E = {
   motor: null, usuario: null, dispositivos: [], disp: null,
   d: { recursos: [], incidencias: [], asistencias: [], sitac: [], bitacora: [], vehiculos: [], repostajes: [] },
@@ -72,6 +78,7 @@ function pantallaAcceso(error = '') {
       <label class="campo"><span>Contraseña</span><input name="clave" type="password" autocomplete="current-password" required /></label>
       <p class="acceso__error" id="acceso-error" role="alert">${esc(error)}</p>
       <button class="btn btn--prim" type="submit">Entrar</button>
+      ${demo ? '' : '<button class="enlace" type="button" id="olvido">¿Has olvidado la contraseña?</button>'}
       ${demo ? `<div class="demo-nota"><strong>Modo demostración</strong>Datos ficticios guardados solo en este navegador. Contraseña de las tres cuentas: <code>demo1234</code>
         <div class="fila">${E.motor.usuariosDemo.map((u) => `<button type="button" class="btn btn--peq" data-demo="${esc(u.email)}">Entrar como ${esc(u.rol)}</button>`).join('')}</div></div>` : ''}
       ${config.web ? `<p class="acceso__pie"><a href="${esc(config.web)}">Volver a la web</a><a href="${esc(config.web)}privacidad/">Privacidad</a><a href="${esc(config.web)}aviso-legal/">Aviso legal</a></p>` : ''}
@@ -91,8 +98,41 @@ function pantallaAcceso(error = '') {
       f.clave.focus();
     }
   });
+  document.getElementById('olvido')?.addEventListener('click', async (ev) => {
+    const $err = document.getElementById('acceso-error'); const email = f.email.value.trim();
+    if (!f.email.checkValidity() || !email) { $err.textContent = 'Escribe tu correo y vuelve a pulsar «¿Has olvidado la contraseña?».'; f.email.focus(); return; }
+    ev.currentTarget.disabled = true;
+    try { await E.motor.recuperar(email); $err.classList.add('acceso__ok'); $err.textContent = 'Si ese correo tiene acceso, recibirás un enlace para crear una contraseña nueva.'; }
+    catch (e) { $err.textContent = e.message; ev.currentTarget.disabled = false; }
+  });
   f.querySelectorAll('[data-demo]').forEach((b) => b.addEventListener('click', () => { f.email.value = b.dataset.demo; f.clave.value = 'demo1234'; f.requestSubmit(); }));
   f.email.focus();
+}
+
+// Primera contraseña (invitación) o contraseña nueva (recuperación)
+function pantallaClave(tipo) {
+  const nueva = tipo === 'invite';
+  $app.innerHTML = `
+  <main id="principal" class="acceso">
+    <form class="acceso__caja" id="f-clave" novalidate>
+      <div class="acceso__logo"><img src="marca/DDE_logo_360.png" srcset="marca/DDE_logo_540.png 1.5x" width="240" height="56" alt="${esc(config.entidad || 'Panel operativo')}" /></div>
+      <div class="acceso__marca"><h1>${nueva ? 'Crea tu contraseña' : 'Contraseña nueva'}</h1><p>${nueva ? 'Es tu primer acceso al panel.' : 'Elige una contraseña distinta de la anterior.'} Mínimo 12 caracteres; mejor una frase que no uses en otro sitio.</p></div>
+      <label class="campo"><span>Contraseña</span><input name="clave" type="password" autocomplete="new-password" minlength="12" required /></label>
+      <label class="campo"><span>Repite la contraseña</span><input name="clave2" type="password" autocomplete="new-password" minlength="12" required /></label>
+      <p class="acceso__error" id="clave-error" role="alert"></p>
+      <button class="btn btn--prim" type="submit">Guardar y entrar</button>
+    </form>
+  </main>`;
+  const f = document.getElementById('f-clave'); const $err = document.getElementById('clave-error');
+  f.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    if (f.clave.value.length < 12) { $err.textContent = 'La contraseña debe tener al menos 12 caracteres.'; f.clave.focus(); return; }
+    if (f.clave.value !== f.clave2.value) { $err.textContent = 'Las dos contraseñas no coinciden.'; f.clave2.focus(); return; }
+    const btn = f.querySelector('button[type=submit]'); btn.disabled = true; btn.textContent = 'Guardando…';
+    try { E.usuario = await E.motor.cambiarClave(f.clave.value); aviso('Contraseña guardada'); await arrancar(); }
+    catch (e) { $err.textContent = e.message; btn.disabled = false; btn.textContent = 'Guardar y entrar'; }
+  });
+  f.clave.focus();
 }
 
 // ---------------------------------------------------------------- carga de datos
@@ -602,6 +642,9 @@ addEventListener('hashchange', () => { if (E.usuario) { pintar(); document.getEl
   document.title = config.entidad ? `${config.nombre} · ${config.entidad}` : config.nombre;
   try {
     E.motor = await crearMotor();
+    if (ENLACE.tipo || ENLACE.error) history.replaceState(null, '', location.pathname);
+    if (ENLACE.error) return pantallaAcceso(ENLACE.error === 'otp_expired' ? 'El enlace ha caducado o ya se usó. Pide uno nuevo con «¿Has olvidado la contraseña?».' : 'El enlace no es válido. Pide uno nuevo con «¿Has olvidado la contraseña?».');
+    if ((ENLACE.tipo === 'invite' || ENLACE.tipo === 'recovery') && await E.motor.haySesion()) return pantallaClave(ENLACE.tipo);
     E.usuario = await E.motor.sesion();
   } catch (e) { E.usuario = null; if (E.motor) return pantallaAcceso(e.message); $app.innerHTML = `<p class="vacio">No se pudo iniciar el panel: ${esc(e.message)}</p>`; return; }
   if (E.usuario) await arrancar(); else pantallaAcceso();

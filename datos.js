@@ -43,6 +43,17 @@ async function motorSupabase() {
       return cargarPerfil();
     },
     async salir() { await sb.auth.signOut(); perfil = null; },
+    // Enlaces del correo (invitación o recuperación): la librería abre la sesión a partir del enlace
+    async haySesion() { const { data } = await sb.auth.getSession(); return !!data.session; },
+    async cambiarClave(clave) {
+      const { error } = await sb.auth.updateUser({ password: clave });
+      if (error) throw new Error(traducir(error.message));
+      return cargarPerfil();
+    },
+    async recuperar(email) {
+      const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+      if (error) throw new Error(traducir(error.message));
+    },
     dispositivos: () => r(sb.from('dispositivos').select('*').order('inicio', { ascending: false })),
     crearDispositivo: (fila) => r(sb.from('dispositivos').insert(fila).select().single()),
     cambiarDispositivo: (id, cambios) => r(sb.from('dispositivos').update(cambios).eq('id', id).select().single()),
@@ -156,6 +167,9 @@ function motorDemo() {
       return usuario;
     },
     async salir() { usuario = null; sessionStorage.removeItem(CLAVE + '-sesion'); },
+    async haySesion() { return !!usuario; },
+    async cambiarClave() { throw new Error('En modo demostración no se cambian contraseñas.'); },
+    async recuperar() { throw new Error('En modo demostración no se envían correos.'); },
     async dispositivos() { return [...d.dispositivos].sort((a, b) => b.inicio.localeCompare(a.inicio)); },
     async crearDispositivo(fila) { exige(['coordinador']); const n = { id: ++d.seq, inicio: new Date().toISOString(), fin: null, activo: true, ...fila }; d.dispositivos.push(n); anotar('dispositivos', n, 'Alta', fila); guardar('dispositivos'); return n; },
     async cambiarDispositivo(id, cambios) { exige(['coordinador']); const n = d.dispositivos.find((x) => x.id === id); Object.assign(n, cambios); anotar('dispositivos', n, 'Cambio', cambios); guardar('dispositivos'); return n; },
