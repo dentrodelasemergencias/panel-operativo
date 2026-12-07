@@ -1,49 +1,57 @@
-# Panel operativo
+# Panel operativo · versión 2
 
-Panel web para coordinar dispositivos de emergencias: situación táctica sobre mapa (SITAC), recursos, incidencias, asistencias por triaje sin filiación, bitácora automática y flota (vehículos, ITV, seguro y repostajes).
+Panel web para la gestión operativa de emergencias en una central de despacho, un CECOP y un PMA:
 
-- **Demostración:** mientras `config.js` no tenga los datos de Supabase, el panel funciona con datos ficticios guardados solo en el navegador de quien lo abre. Cuentas de prueba: `coordinacion@demo.es`, `operador@demo.es` y `consulta@demo.es`, contraseña `demo1234`.
-- **Uso real:** usuarios, contraseñas, permisos y datos en Supabase (servidores en la UE). La seguridad no depende de este código, que es público: la base de datos solo deja a cada usuario hacer lo que su rol permite.
+- **Despacho:** alta rápida de incidencias (tecla `N`), tipificación, cola de pendientes, asignación de recursos ordenados por distancia, estados por fases con cronómetros y tiempos de respuesta automáticos.
+- **Mapa · SITAC:** recursos e incidencias en directo, líneas de asignación, sectores, zonas y símbolos de PMA (triaje, nido de ambulancias, área base, accesos…).
+- **CECOP:** situación operativa (0 a 3), plan activado, dirección, objetivos, organismos, diario de operaciones y comunicados.
+- **PMA:** organigrama de mando, sectores, triaje y evacuación de víctimas sin filiación.
+- **Comunicaciones:** registro de mensajes con prioridad, malla de canales (DMR, TETRA, analógico, telefonía) y directorio.
+- **Registros:** incidencias con tiempos, recursos, víctimas, bitácora inalterable e informe imprimible en PDF.
+- **Web móvil de unidades (`movil.html`):** cada ambulancia o equipo ve su servicio, cambia de estado con botones grandes, abre la ruta y envía su posición GPS.
 
-## Qué hace cada rol
+## Modo demostración
+
+Mientras `config.js` no tenga los datos de Supabase, el panel funciona con un simulacro ficticio guardado solo en el navegador. Cuentas (contraseña `demo1234`): `coordinacion@demo.es`, `operador@demo.es`, `consulta@demo.es` y `unidad@demo.es` (web móvil, unidad SVB-2).
+
+## Roles
 
 | Rol | Puede |
 |---|---|
-| Coordinador | Todo: crear y cerrar dispositivos, dar de alta vehículos, gestionar usuarios desde Supabase |
-| Operador | Recursos, incidencias, asistencias, SITAC y repostajes |
-| Consulta | Ver todo, sin modificar nada |
+| Coordinación (jefe de sala) | Todo: dispositivos, situación operativa, flota, usuarios y vínculo de cuentas móviles |
+| Operador de sala | Despacho, SITAC, CECOP, PMA y comunicaciones |
+| Consulta | Ver todo en directo, sin cambiar nada |
+| Unidad móvil | Solo la web móvil: su servicio, sus estados y su posición. No lee ninguna tabla |
 
-Nadie puede borrar registros desde el panel, y todos los cambios quedan en la bitácora con usuario y hora.
+Nadie puede borrar registros. Todos los cambios quedan en la bitácora con usuario y hora (salvo los movimientos de GPS, que van a una tabla de recorridos aparte).
 
 ## Datos de pacientes
 
-El panel **no admite filiaciones**. Cada paciente se registra solo por el número de su tarjeta de triaje, el color, la hora y el destino. El campo de tarjeta rechaza espacios y nombres, y no hay campos para nombre, DNI, teléfono, edad ni diagnóstico. En las descripciones de las incidencias tampoco deben escribirse datos personales.
+El panel **no admite filiaciones**. Cada víctima se registra solo por su número de tarjeta de triaje, color, hora, sector y destino. No hay campos para nombre, DNI, teléfono, edad ni diagnóstico.
 
 ## Puesta en marcha con Supabase
 
-1. Crear una cuenta en <https://supabase.com> y un proyecto en la región **Europa (Frankfurt o París)**.
-2. En el proyecto, ir a **SQL Editor → New query**, pegar el contenido de `supabase/esquema.sql` y pulsar **Run**.
-3. En **Authentication → Providers → Email**, desactivar **Allow new users to sign up** para que nadie pueda registrarse por su cuenta.
-4. Crear cada usuario en **Authentication → Users → Add user** (correo y contraseña) y darle perfil en **SQL Editor**:
-   ```sql
-   insert into perfiles (id, nombre, rol)
-   select id, 'Nombre visible', 'coordinador' from auth.users where email = 'correo@entidad.es';
-   ```
-   Roles posibles: `coordinador`, `operador`, `consulta`. Para retirar el acceso: `update perfiles set activo = false where nombre = '...';`
-5. En **Project Settings → API**, copiar la **Project URL** y la clave **anon public** en `config.js`. Nunca la clave `service_role`.
-6. Recomendado: activar el doble factor (TOTP) para los coordinadores en **Authentication → Multi-Factor**.
+1. En **SQL Editor**, ejecutar `supabase/esquema.sql` y después `supabase/002_central_cecop_pma.sql` (se pueden repetir sin daño).
+2. En **Authentication → Sign In / Providers**, desactivar **Allow new users to sign up**.
+3. En **Authentication → URL Configuration**, poner como *Site URL* la dirección del panel.
+4. Invitar a cada persona o unidad en **Authentication → Users → Add user → Send invitation**. Su cuenta aparece desactivada en **Usuarios** del panel: el coordinador le da el rol y la activa.
+5. Para las unidades: en **Recursos → Cuenta móvil**, vincular la cuenta al recurso de cada dispositivo.
+6. En `config.js`, la *Project URL* y la clave **publicable** (`sb_publishable_…`). Nunca la clave secreta.
 
-## Antes de usarlo en un dispositivo real
+## Antes de usarlo en una emergencia real
 
-- Definir la entidad responsable del tratamiento de datos y ponerla en `config.js` (`entidad`).
-- Firmar el acuerdo de encargo de tratamiento (DPA) de Supabase.
-- Revisar con un asesor de protección de datos el registro de actividades y la necesidad de una evaluación de impacto.
-- Tener siempre un procedimiento alternativo en papel (tarjetas de triaje y hoja de control) por si falla la red o el panel.
-- El mapa usa las teselas públicas de OpenStreetMap, pensadas para un uso ligero. Para uso intensivo, contratar un proveedor de mapas.
+- **Plan gratuito de Supabase:** el proyecto se pausa tras una semana sin actividad y no tiene copias de seguridad diarias ni garantía de disponibilidad. Sirve para pruebas y simulacros, no para una sala real. Para uso real: plan de pago o servidor propio.
+- **Administración pública:** el sistema debe cumplir el Esquema Nacional de Seguridad (ENS) según su categoría, con análisis de riesgos, registro de actividades de tratamiento y, previsiblemente, evaluación de impacto. Revisar con el responsable de seguridad y el delegado de protección de datos.
+- **Doble factor (TOTP)** para coordinadores y operadores.
+- **GPS de las unidades:** solo se envía con la web abierta y la pantalla encendida. No sustituye a un sistema de localización de flota (AVL) ni al GPS de las radios.
+- **Procedimiento alternativo en papel** (tarjetas de triaje, hoja de control y libro de radio) por si falla la red o el panel.
+- **Mapa:** las teselas públicas de OpenStreetMap son para uso ligero; para uso intensivo, contratar un proveedor de mapas.
 
 ## Archivos
 
-- `index.html`, `app.js`, `estilos.css`: la aplicación.
+- `index.html`, `app.js`, `estilos.css`: consola de sala.
+- `movil.html`, `movil.js`: web de las unidades.
 - `datos.js`: conexión con Supabase y motor de demostración.
 - `config.js`: nombre, entidad y datos de conexión.
-- `supabase/esquema.sql`: base de datos, permisos y bitácora (probado con 26 comprobaciones de permisos y 27 pruebas de la aplicación en navegador).
+- `supabase/esquema.sql` y `supabase/002_central_cecop_pma.sql`: base de datos, permisos, disparadores y funciones de la web móvil.
+- Pruebas: 26 + 42 comprobaciones de permisos en PostgreSQL y 51 pruebas de navegador (despacho, móvil, SITAC, PMA, CECOP, comunicaciones, informe, roles y accesibilidad).
