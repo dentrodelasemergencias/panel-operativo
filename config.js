@@ -8,6 +8,6 @@
 export const config = {
   nombre: 'Panel operativo',
   entidad: '',            // nombre de la entidad responsable del dispositivo y de los datos
-  supabaseUrl: '',
-  supabaseAnonKey: '',
+  supabaseUrl: 'https://nopjopvfhrnzdeupucvv.supabase.co',
+  supabaseAnonKey: 'sb_publishable_cMxaesCFijafKTjQxOqmvQ_xjXIJejt',
 };
