@@ -1,0 +1,15 @@
+{
+  "name": "Autoridades · Panel operativo",
+  "short_name": "Autoridades",
+  "description": "Situación en directo del dispositivo para la dirección y las autoridades: situación operativa, mapa, incidencias, recursos, comunicados y diario.",
+  "lang": "es-ES",
+  "start_url": "./autoridad.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#071533",
+  "theme_color": "#071533",
+  "icons": [
+    { "src": "marca/DDE_app_192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "marca/DDE_app_512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

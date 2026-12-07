@@ -103,7 +103,7 @@ const NIVELES = [
   [2, 'Situación 2', 'Se necesitan medios extraordinarios o de otras administraciones.'],
   [3, 'Situación 3', 'Emergencia de interés nacional.'],
 ];
-const ROLES = [['coordinador', 'Coordinación (jefe de sala)'], ['operador', 'Operador de sala'], ['consulta', 'Consulta (solo lectura)'], ['unidad', 'Unidad móvil']];
+const ROLES = [['coordinador', 'Coordinación (jefe de sala)'], ['operador', 'Operador de sala'], ['consulta', 'Consulta (solo lectura)'], ['autoridad', 'Autoridad (dirección)'], ['unidad', 'Unidad móvil']];
 const SIMBOLOS = {
   Punto: ['PMA', 'CECOP', 'Puesto de mando', 'Área de triaje', 'Área de socorro', 'Nido de ambulancias', 'Área base', 'Centro de recepción', 'Punto de control', 'Acceso', 'Punto de encuentro', 'Helisuperficie', 'Hospital', 'Peligro', 'Corte de vía', 'Punto'],
   Zona: ['Sector', 'Zona caliente', 'Zona templada', 'Zona fría', 'Perímetro'],
@@ -161,7 +161,7 @@ function pantallaAcceso(error = '') {
       ${demo ? `<div class="demo-nota"><strong>Modo demostración</strong>Simulacro ficticio guardado solo en este navegador. Contraseña de todas las cuentas: <code>demo1234</code>
         <div class="fila">${E.motor.usuariosDemo.filter((u) => u.rol !== 'unidad').map((u) => `<button type="button" class="btn btn--peq" data-demo="${esc(u.email)}">Entrar como ${esc(u.rol)}</button>`).join('')}</div>
         <span>Web móvil de las unidades: <a href="movil.html">movil.html</a> (cuenta unidad@demo.es)</span></div>` : ''}
-      <p class="acceso__pie"><a href="movil.html">Acceso de unidades (móvil)</a>${config.web ? `<a href="${esc(config.web)}">Volver a la web</a><a href="${esc(config.web)}privacidad/">Privacidad</a><a href="${esc(config.web)}aviso-legal/">Aviso legal</a>` : ''}</p>
+      <p class="acceso__pie"><a href="movil.html">App de unidades</a><a href="autoridad.html">App de autoridades</a>${config.web ? `<a href="${esc(config.web)}">Volver a la web</a><a href="${esc(config.web)}privacidad/">Privacidad</a><a href="${esc(config.web)}aviso-legal/">Aviso legal</a>` : ''}</p>
     </form>
   </main>`;
   const f = document.getElementById('f-acceso');
@@ -222,6 +222,17 @@ function pantallaUnidad() {
     <a class="btn btn--prim" href="movil.html">Abrir la web de unidades</a>
     <button class="btn" type="button" id="salir-unidad">Salir</button></div></main>`;
   document.getElementById('salir-unidad').addEventListener('click', async () => { await E.motor.salir(); E.usuario = null; pantallaAcceso(); });
+}
+
+// Las autoridades tienen su propia app; pueden ver la consola en solo lectura
+function pantallaAutoridad() {
+  $app.innerHTML = `<main id="principal" class="acceso"><div class="acceso__caja">${LOGO_GRANDE}
+    <div class="acceso__marca"><h1>Cuenta de autoridad</h1><p>La app de autoridades muestra la situación en directo y te permite declarar la situación operativa, emitir comunicados y anotar decisiones.</p></div>
+    <a class="btn btn--prim" href="autoridad.html">Abrir la app de autoridades</a>
+    <button class="btn" type="button" id="ver-consola">Ver la consola en solo lectura</button>
+    <button class="btn" type="button" id="salir-autoridad">Salir</button></div></main>`;
+  document.getElementById('ver-consola').addEventListener('click', async () => { E.verConsola = true; await arrancar(); });
+  document.getElementById('salir-autoridad').addEventListener('click', async () => { await E.motor.salir(); E.usuario = null; pantallaAcceso(); });
 }
 
 // ---------------------------------------------------------------- carga de datos
@@ -311,6 +322,7 @@ async function recargarTras(...tablas) {
 
 async function arrancar() {
   if (E.usuario?.rol === 'unidad') return pantallaUnidad();
+  if (E.usuario?.rol === 'autoridad' && !E.verConsola) return pantallaAutoridad();
   await cargarTodo();
   suscribir();
   if (!location.hash) location.hash = puedeEditar() ? '#sala' : '#cecop';
@@ -501,6 +513,7 @@ function regionDetalle() {
       ${candidatos.length ? `<ul class="libres">${candidatos.slice(0, 10).map(({ r, k, p }) => `<li><span class="crece"><strong>${esc(r.indicativo)}</strong> <span class="tenue">${esc(r.servicio)} · ${esc(r.tipo)}${k != null ? ` · ${fmtKm(k)}` : ''}</span>${p < 99 ? ' <span class="chip chip--recom">Recomendado</span>' : ''}</span>${gps(r)}<button class="btn btn--peq btn--prim" type="button" data-asignar="${i.id}:${r.id}">Asignar</button></li>`).join('')}</ul>`
         : '<p class="tenue">No hay recursos disponibles con este filtro.</p>'}` : ''}
 
+      ${informesDe(i.id)}
       <h4>Mensajes</h4>
       ${msjs.length ? `<ul class="mensajes-mini">${msjs.map((m) => `<li class="msj-${cls(m.prioridad)}"><span class="tabular tenue">${hora(m.hora)}</span> <strong>${esc(m.de)} → ${esc(m.para)}</strong> ${esc(m.texto)}</li>`).join('')}</ul>` : '<p class="tenue">Sin mensajes.</p>'}
       ${puedeEditar() ? `<form class="nota" data-form="mensajes" data-extra='${esc(JSON.stringify({ incidencia_id: i.id, de: 'Sala' }))}'>
@@ -517,6 +530,12 @@ function regionDetalle() {
         : `<button class="btn" type="button" data-reabrir-inc="${i.id}">Reabrir</button>`}</div>` : ''}
     </div>
   </aside>`;
+}
+
+function informesDe(incId) {
+  const l = E.d.informes.filter((f) => f.incidencia_id === incId);
+  if (!l.length) return '';
+  return `<h4>Informes de las unidades <span class="tenue">${l.length}</span></h4><ul class="lista informes">${l.map((f) => `<li><div class="lin"><span class="tabular tenue">${hora(f.hora)}</span><strong>${esc(porId('recursos', f.recurso_id)?.indicativo || '')}</strong><span class="clase">${esc(f.resultado)}</span>${f.atendidos != null ? `<span class="tenue">${f.atendidos} atendidos</span>` : ''}</div>${f.texto ? `<p>${esc(f.texto)}</p>` : ''}</li>`).join('')}</ul>`;
 }
 
 function regionTablero() {
@@ -1053,7 +1072,7 @@ function regionVictimas() {
   </tbody></table>`;
 }
 
-const NOMBRE_TABLA = { dispositivos: 'dispositivo', recursos: 'recurso', incidencias: 'incidencia', asignaciones: 'asignación', asistencias: 'víctima', sitac: 'SITAC', vehiculos: 'vehículo', repostajes: 'repostaje', organismos: 'organismo', comunicados: 'comunicado', diario: 'diario', puestos: 'puesto de mando', canales: 'canal', mensajes: 'mensaje', directorio: 'contacto' };
+const NOMBRE_TABLA = { dispositivos: 'dispositivo', recursos: 'recurso', incidencias: 'incidencia', asignaciones: 'asignación', asistencias: 'víctima', sitac: 'SITAC', vehiculos: 'vehículo', repostajes: 'repostaje', organismos: 'organismo', comunicados: 'comunicado', diario: 'diario', puestos: 'puesto de mando', canales: 'canal', mensajes: 'mensaje', directorio: 'contacto', informes: 'informe de unidad' };
 function describir(b) {
   const d = b.detalle || {};
   const ref = b.tabla === 'recursos' ? porId('recursos', b.registro_id)?.indicativo || d.indicativo
@@ -1093,6 +1112,7 @@ function vistaInforme() {
     ...inc.map((i) => ({ h: i.hora, t: `Alta ${codInc(i)} · ${i.tipo}${i.subtipo ? ` (${i.subtipo})` : ''} en ${i.lugar}`, q: i.origen })),
     ...inc.filter((i) => i.cerrada).map((i) => ({ h: i.cerrada, t: `Cierre ${codInc(i)}`, q: '' })),
     ...E.d.comunicados.filter((c) => c.estado === 'Emitido').map((c) => ({ h: c.emitido, t: `Comunicado emitido (${c.tipo}): ${c.asunto}`, q: c.destinatarios })),
+    ...E.d.informes.map((f) => ({ h: f.hora, t: `Informe de ${porId('recursos', f.recurso_id)?.indicativo || ''}: ${f.resultado}`, q: porId('incidencias', f.incidencia_id) ? codInc(porId('incidencias', f.incidencia_id)) : '' })),
     ...E.d.bitacora.filter((b) => b.tabla === 'dispositivos' && b.detalle && 'nivel' in b.detalle).map((b) => ({ h: b.hora, t: `Situación operativa → ${NIVELES[b.detalle.nivel]?.[1] || b.detalle.nivel}`, q: b.usuario_nombre })),
   ].sort((x, y) => x.h.localeCompare(y.h));
   const asigDe = (i) => E.d.asignaciones.filter((x) => x.incidencia_id === i.id).sort((x, y) => x.activado.localeCompare(y.activado));
@@ -1121,6 +1141,7 @@ function vistaInforme() {
           <div><dt>Organismos</dt><dd>${E.d.organismos.length}</dd></div>
           <div><dt>Víctimas</dt><dd>${a.length} (${L_COLORES.map((c) => `${a.filter((x) => x.color === c).length} ${c.toLowerCase()}`).join(', ')})</dd></div>
           <div><dt>Mensajes registrados</dt><dd>${E.d.mensajes.length}</dd></div>
+          <div><dt>Informes de unidades</dt><dd>${E.d.informes.length}</dd></div>
         </dl>
         ${kpisTiempos(st)}
         <div class="graficos">${barras('Incidencias por tipo', st.porTipo)}${columnas('Incidencias por hora', st.horas)}${barras('Llegada media por servicio', st.llegadaServ, dur)}</div>
@@ -1137,6 +1158,7 @@ function vistaInforme() {
         <p class="hoja__tiempos">${i.llamada ? `Llamada ${hora(i.llamada)} · ` : ''}Alta ${hora(i.hora)} · Primera llegada ${dur(tRespuesta(i))}${i.cerrada ? ` · Cierre ${hora(i.cerrada)} (duración ${dur(entre(i.hora, i.cerrada))})` : ''}</p>
         ${asigDe(i).length ? `<table><thead><tr><th>Recurso</th><th>Activado</th><th>Acuse</th><th>En camino</th><th>En lugar</th><th>Traslado</th><th>Hospital</th><th>Fin</th></tr></thead><tbody>
           ${asigDe(i).map((x) => `<tr><td>${esc(porId('recursos', x.recurso_id)?.indicativo || '')}</td>${['activado', 'recibido', 'en_camino', 'en_lugar', 'traslado', 'en_hospital', 'fin'].map((c) => `<td>${hora(x[c])}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '<p>Sin recursos asignados.</p>'}
+        ${E.d.informes.filter((f) => f.incidencia_id === i.id).map((f) => `<p class="hoja__informe"><strong>Informe de ${esc(porId('recursos', f.recurso_id)?.indicativo || '')} (${hora(f.hora)}):</strong> ${esc(f.resultado)}${f.atendidos != null ? ` · ${f.atendidos} atendidos` : ''}${f.texto ? ` · ${esc(f.texto)}` : ''}</p>`).join('')}
       </div>`).join('') || '<p>Ninguna.</p>'}</section>
 
       <section><h2>5. Organización</h2>
@@ -1231,7 +1253,7 @@ function vistaUsuarios() {
   return `<div class="vista"><div class="cabeza"><h2>Usuarios</h2><span class="tenue">Roles y acceso al panel</span></div>
     <div class="caja caja__cuerpo">
       <p><strong>Dar de alta a una persona o unidad:</strong> ${E.motor.demo ? 'en el uso real, ' : ''}invítala desde Supabase (Authentication → Users → Add user → Send invitation). Su cuenta aparecerá aquí <strong>desactivada</strong>: asígnale el rol y actívala.</p>
-      <ul class="roles">${ROLES.map(([r, t]) => `<li><strong>${esc(t)}</strong>: ${{ coordinador: 'todo, incluidos dispositivos, situación operativa, flota y usuarios.', operador: 'despacho, CECOP, PMA y comunicaciones; no crea dispositivos ni usuarios.', consulta: 've todo en directo, no cambia nada.', unidad: 'solo la web móvil: su servicio, sus estados y su posición.' }[r]}</li>`).join('')}</ul>
+      <ul class="roles">${ROLES.map(([r, t]) => `<li><strong>${esc(t)}</strong>: ${{ coordinador: 'todo, incluidos dispositivos, situación operativa, flota y usuarios.', operador: 'despacho, CECOP, PMA y comunicaciones; no crea dispositivos ni usuarios.', consulta: 've todo en directo, no cambia nada.', autoridad: 'app de autoridades: ve todo en directo, declara la situación operativa y los objetivos, emite comunicados, anota decisiones y envía mensajes.', unidad: 'app de unidades: su servicio, estados, mensajes, informes y posición.' }[r]}</li>`).join('')}</ul>
     </div>
     <div class="caja tabla-env" data-region="usuarios">${regionUsuarios()}</div>
   </div>`;
@@ -1302,7 +1324,7 @@ function regionSeguimiento() {
         <td>${esc(i.lugar)}${i.lat == null ? ' <span class="chip">Sin ubicar</span>' : ''}</td>
         <td class="tabular">${i.estado === 'Cerrada' ? hora(i.cerrada) : crono(i.hora, pendiente(i) ? (i.prioridad === 1 ? 60 : 180) : null)}</td>
         <td class="chips">${as.length ? as.map((a) => { const r = porId('recursos', a.recurso_id); return r ? `<span class="chip e-${cls(a.activo ? r.estado : 'Cerrada')}" title="${esc(r.servicio)}">${esc(r.indicativo)}${a.activo ? ` · ${esc(r.estado)}` : ''}${a.activo && !a.recibido && r.estado === 'Activado' ? ' · sin acuse' : ''}</span>` : ''; }).join('') : '<span class="chip chip--alerta">Sin recurso</span>'}</td>
-        <td class="tabular">${dur(tRespuesta(i))}</td></tr>`; }).join('')}
+        <td class="tabular">${dur(tRespuesta(i))}${E.d.informes.some((f) => f.incidencia_id === i.id) ? ' <span class="chip chip--recom" title="Hay informes de las unidades">Informe</span>' : ''}</td></tr>`; }).join('')}
     </tbody></table></div>` : `<p class="vacio">${f === 'pendientes' ? 'Todas las incidencias tienen recurso.' : f === 'cerradas' ? 'Ninguna incidencia cerrada.' : 'Sin incidencias activas. Las llamadas nuevas aparecerán aquí.'}</p>`}`;
 }
 
@@ -1641,7 +1663,7 @@ document.addEventListener('click', async (ev) => {
   if (ds.nivel != null && t.matches('[data-nivel]')) {
     const n = Number(ds.nivel); const dsp = dispActual(); if (!dsp || dsp.nivel === n) return;
     if (!confirm(`¿Cambiar a ${NIVELES[n][1]}? Quedará registrado en la bitácora.`)) return;
-    if (await intenta(() => E.motor.cambiarDispositivo(E.disp, { nivel: n }), `${NIVELES[n][1]} activada`)) await recargarTras('dispositivos');
+    if (await intenta(() => E.motor.rpc('decidir_situacion', { p_dispositivo: E.disp, p_nivel: n }), `${NIVELES[n][1]} activada`)) await recargarTras('dispositivos');
     return;
   }
   if (ds.informe) { await abrirInforme(Number(ds.informe)); return; }

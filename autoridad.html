@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <!-- Solo se permite cargar código del propio panel y conectar con Supabase y OpenStreetMap. Si cambia el proyecto de Supabase, cambiar aquí su dirección. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org; font-src 'self'; connect-src 'self' https://nopjopvfhrnzdeupucvv.supabase.co wss://nopjopvfhrnzdeupucvv.supabase.co https://nominatim.openstreetmap.org; manifest-src 'self'; worker-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'" />
+  <meta name="referrer" content="strict-origin-when-cross-origin" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="theme-color" content="#071533" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Autoridades" />
+  <title>Autoridades · Panel operativo</title>
+  <link rel="manifest" href="autoridad.webmanifest" />
+  <link rel="icon" href="marca/DDE_isotipo_32.png" />
+  <link rel="apple-touch-icon" href="marca/DDE_app_192.png" />
+  <link rel="preload" href="fuentes/montserrat-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
+  <link rel="stylesheet" href="estilos.css" />
+  <script src="vendor/leaflet/leaflet.js"></script>
+</head>
+<body class="cuerpo-movil cuerpo-autoridad">
+  <div id="app"></div>
+  <div id="avisos" class="avisos" role="status" aria-live="polite"></div>
+  <noscript><p class="noscript">Esta página necesita JavaScript activado.</p></noscript>
+  <script type="module" src="autoridad.js"></script>
+</body>
+</html>

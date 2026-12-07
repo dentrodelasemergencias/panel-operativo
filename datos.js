@@ -5,11 +5,11 @@
 import { config } from './config.js';
 
 // Tablas de cada dispositivo y tablas generales (no dependen del dispositivo)
-export const TABLAS = ['recursos', 'incidencias', 'asignaciones', 'asistencias', 'sitac', 'bitacora', 'organismos', 'comunicados', 'diario', 'puestos', 'canales', 'mensajes'];
+export const TABLAS = ['recursos', 'incidencias', 'asignaciones', 'asistencias', 'sitac', 'bitacora', 'organismos', 'comunicados', 'diario', 'puestos', 'canales', 'mensajes', 'informes'];
 export const FLOTA = ['vehiculos', 'repostajes', 'directorio'];
 const ORDEN = {
   recursos: ['indicativo', true], incidencias: ['hora', false], asignaciones: ['activado', false], asistencias: ['hora', false], sitac: ['id', true], bitacora: ['hora', false],
-  organismos: ['hora', true], comunicados: ['hora', false], diario: ['hora', false], puestos: ['id', true], canales: ['nombre', true], mensajes: ['hora', false],
+  organismos: ['hora', true], comunicados: ['hora', false], diario: ['hora', false], puestos: ['id', true], canales: ['nombre', true], mensajes: ['hora', false], informes: ['hora', false],
   vehiculos: ['indicativo', true], repostajes: ['fecha', false], directorio: ['organismo', true],
 };
 // Estados de recurso y efecto sobre la asignación activa (igual que en la base de datos)
@@ -17,6 +17,7 @@ export const FASES = { 'En camino': 'en_camino', 'En lugar': 'en_lugar', Traslad
 export const LIBRES = ['Disponible', 'Regreso', 'Fuera de servicio'];
 export const SERVICIOS = ['Sanitario', 'Bomberos', 'Policía', 'Protección Civil', 'Servicios municipales', 'Mando', 'Logística', 'Otros'];
 export const servicioPorTipo = (t) => (['SVB', 'SVA', 'SVAE', 'Equipo a pie', 'Moto', 'Puesto sanitario'].includes(t) ? 'Sanitario' : t === 'Bomberos' ? 'Bomberos' : t === 'Policía' ? 'Policía' : t === 'Protección Civil' ? 'Protección Civil' : ['Mando', 'PMA'].includes(t) ? 'Mando' : t === 'Logística' ? 'Logística' : 'Otros');
+export const RESULTADOS_INFORME = ['Resuelto en el lugar', 'Traslado', 'Requiere más recursos', 'Sin intervención', 'Falsa alarma', 'Anulado', 'Otro'];
 export const ESTADOS_UNIDAD = ['En camino', 'En lugar', 'Traslado', 'En hospital', 'Regreso', 'Disponible', 'Fuera de servicio'];
 
 const traducir = (msg = '') => {
@@ -26,7 +27,8 @@ const traducir = (msg = '') => {
   if (/asignaciones_una_activa|ya está asignado/i.test(msg)) return 'Ese recurso ya está asignado a otra incidencia. Libéralo antes de reasignarlo.';
   if (/recursos_usuario_activo/i.test(msg)) return 'Esa cuenta ya está vinculada a otro recurso de este dispositivo.';
   if (/duplicate key|unique/i.test(msg)) return 'Ya existe un registro con ese identificador en este dispositivo.';
-  if (/^(No puedes|Solo el coordinador|Esta cuenta|Estado no permitido|Posición no válida|El mensaje|Prioridad no válida)/.test(msg)) return msg;
+  if (/^(No puedes|Solo el coordinador|Solo la dirección|Esta cuenta|Estado no permitido|Posición no válida|El mensaje|Prioridad no válida|Situación operativa no válida|Los objetivos|El dispositivo no existe|No hay ningún servicio)/.test(msg)) return msg;
+  if (/informes_resultado_check/i.test(msg)) return 'Resultado del informe no válido.';
   if (/check constraint/i.test(msg)) return 'Algún dato no tiene el formato permitido.';
   if (/Failed to fetch|NetworkError/i.test(msg)) return 'Sin conexión con el servidor. Revisa la red e inténtalo de nuevo.';
   return msg || 'Error desconocido.';
@@ -101,13 +103,14 @@ async function motorSupabase() {
 }
 
 // ---------------------------------------------------------------- Demostración
-const CLAVE = 'panel-operativo-demo-v5';
+const CLAVE = 'panel-operativo-demo-v6';
 const USUARIOS_DEMO = [
   { id: 'u-coord', email: 'coordinacion@demo.es', clave: 'demo1234', nombre: 'Jefatura de sala (demo)', rol: 'coordinador' },
   { id: 'u-oper', email: 'operador@demo.es', clave: 'demo1234', nombre: 'Operador 1 (demo)', rol: 'operador' },
   { id: 'u-cons', email: 'consulta@demo.es', clave: 'demo1234', nombre: 'Consulta (demo)', rol: 'consulta' },
   { id: 'u-unidad', email: 'unidad@demo.es', clave: 'demo1234', nombre: 'SVB-2 (demo)', rol: 'unidad' },
   { id: 'u-unidad2', email: 'policia@demo.es', clave: 'demo1234', nombre: 'POL-2 (demo)', rol: 'unidad' },
+  { id: 'u-autoridad', email: 'autoridad@demo.es', clave: 'demo1234', nombre: 'Alcaldía (demo)', rol: 'autoridad' },
 ];
 const hace = (min) => new Date(Date.now() - min * 60000).toISOString();
 const dentroDe = (dias) => new Date(Date.now() + dias * 86400000).toISOString().slice(0, 10);
@@ -216,6 +219,9 @@ function semilla() {
   const dir = [['Jefatura de guardia', 'Jefe de guardia', 'Bomberos municipales', 'Teléfono de guardia (demo)', 'B-JEFE', ''], ['Sala de coordinación sanitaria', 'Médico coordinador', 'Servicio de urgencias sanitarias', 'Teléfono de coordinación (demo)', '', ''],
     ['Oficial de servicio', 'Oficial', 'Policía Local', 'Teléfono de la jefatura (demo)', 'P-10', ''], ['Jefe de agrupación', 'Jefe', 'Protección Civil', 'Teléfono de la agrupación (demo)', 'PC-1', '']];
   dir.forEach(([nombre, cargo, organismo, telefono, indicativo, correo]) => d.directorio.push({ id: ++d.seq, nombre, cargo, organismo, telefono, indicativo, correo, notas: '', actualizado: hace(500) }));
+  d.informes.push(
+    { id: ++d.seq, dispositivo_id: 1, incidencia_id: 1, recurso_id: 4, hora: hace(77), resultado: 'Resuelto en el lugar', atendidos: 1, texto: 'Mareo por calor. Se hidrata y se recupera; no precisa traslado.', actualizado: hace(77) },
+    { id: ++d.seq, dispositivo_id: 1, incidencia_id: 2, recurso_id: 5, hora: hace(31), resultado: 'Resuelto en el lugar', atendidos: 1, texto: 'Menor entregado a su familia en el punto de encuentro.', actualizado: hace(31) });
   d.bitacora.push({ id: 1, dispositivo_id: 1, tabla: 'dispositivos', registro_id: 1, accion: 'Alta', detalle: { nombre: d.dispositivos[0].nombre }, usuario_nombre: 'Jefatura de sala (demo)', hora: hace(180) });
   return d;
 }
@@ -241,6 +247,8 @@ function motorDemo() {
   };
   const exige = (roles) => { if (!usuario || !roles.includes(usuario.rol)) throw new Error('Tu rol no permite esta acción.'); };
   const EDITAN = ['coordinador', 'operador'];
+  const COORDINAN = ['coordinador', 'operador', 'autoridad'];
+  const quienes = (tabla) => (tabla === 'vehiculos' ? ['coordinador'] : ['diario', 'comunicados', 'mensajes'].includes(tabla) ? COORDINAN : tabla === 'informes' ? [] : EDITAN);
   const anotar = (tabla, fila, accion, detalle) => {
     const det = accion === 'Cambio' ? Object.fromEntries(Object.entries(detalle).filter(([k]) => !IGNORAR_BITACORA.includes(k))) : detalle;
     if (accion === 'Cambio' && !Object.keys(det).length) return;
@@ -288,7 +296,14 @@ function motorDemo() {
       dispositivo: { id: disp.id, nombre: disp.nombre, nivel: disp.nivel, tipo: disp.tipo },
       asignacion: a ? { id: a.id, activado: a.activado, recibido: a.recibido || null, en_camino: a.en_camino, en_lugar: a.en_lugar, traslado: a.traslado, en_hospital: a.en_hospital } : null,
       incidencia: i ? { id: i.id, tipo: i.tipo, subtipo: i.subtipo, prioridad: i.prioridad, lugar: i.lugar, descripcion: i.descripcion, afectados: i.afectados, lat: i.lat, lng: i.lng, hora: i.hora, sector: i.sector } : null,
-      companeros, mensajes };
+      companeros, mensajes, informe_sobre: informeSobre(r) };
+  };
+  const asignacionParaInforme = (r) => d.asignaciones.filter((x) => x.recurso_id === r.id && (x.activo || (x.fin && Date.now() - new Date(x.fin) < 3 * 3600000)))
+    .sort((x, y) => (y.activo - x.activo) || (y.fin || '').localeCompare(x.fin || ''))[0];
+  const informeSobre = (r) => {
+    const a = asignacionParaInforme(r); if (!a) return null;
+    const i = d.incidencias.find((x) => x.id === a.incidencia_id);
+    return { incidencia_id: i.id, tipo: i.tipo, lugar: i.lugar, activo: a.activo, enviados: d.informes.filter((f) => f.incidencia_id === i.id && f.recurso_id === r.id).sort((x, y) => x.hora.localeCompare(y.hora)).map((f) => ({ hora: f.hora, resultado: f.resultado })) };
   };
   const ordenar = (lista, tabla) => { const [col, asc] = ORDEN[tabla]; return [...lista].sort((a, b) => (asc ? 1 : -1) * String(a[col] ?? '').localeCompare(String(b[col] ?? ''), 'es', { numeric: true })); };
   const soloSala = () => { if (!usuario || usuario.rol === 'unidad') throw new Error('Tu rol no permite esta acción.'); };
@@ -315,7 +330,7 @@ function motorDemo() {
     async cambiarDispositivo(id, cambios) { exige(['coordinador']); const n = d.dispositivos.find((x) => x.id === id); Object.assign(n, cambios); anotar('dispositivos', n, 'Cambio', cambios); guardar('dispositivos'); return n; },
     async listar(tabla, disp) { soloSala(); return ordenar(d[tabla].filter((x) => x.dispositivo_id === disp), tabla); },
     async crear(tabla, fila) {
-      exige(tabla === 'vehiculos' ? ['coordinador'] : EDITAN); validar(tabla, fila);
+      exige(quienes(tabla)); validar(tabla, fila);
       const n = { id: ++d.seq, ...(DEFECTOS[tabla] || {}), ...(tabla !== 'repostajes' ? { actualizado: ahora() } : { fecha: ahora() }), ...(['incidencias', 'asistencias', 'organismos', 'comunicados', 'diario', 'mensajes'].includes(tabla) ? { hora: ahora() } : {}), ...fila };
       if (tabla === 'recursos') { n.estado_desde = ahora(); if (!fila.servicio) n.servicio = servicioPorTipo(n.tipo); }
       if (tabla === 'asignaciones') Object.assign(n, { activado: ahora(), activo: true });
@@ -327,7 +342,7 @@ function motorDemo() {
       guardar(tabla); return n;
     },
     async cambiar(tabla, id, cambios) {
-      exige(tabla === 'vehiculos' ? ['coordinador'] : EDITAN);
+      exige(quienes(tabla));
       const n = d[tabla].find((x) => x.id === id);
       validar(tabla, { ...n, ...cambios });
       if (tabla === 'recursos') cambiarRecurso(n, cambios);
@@ -351,6 +366,14 @@ function motorDemo() {
     async rpc(nombre, args = {}) {
       if (!usuario) throw new Error('Sesión caducada.');
       if (nombre === 'unidad_servicio') return servicio();
+      if (nombre === 'decidir_situacion') {
+        if (!['coordinador', 'autoridad'].includes(usuario.rol)) throw new Error('Solo la dirección (coordinador o autoridad) puede cambiar la situación operativa.');
+        const disp = d.dispositivos.find((x) => x.id === args.p_dispositivo && x.activo);
+        if (!disp) throw new Error('El dispositivo no existe o está cerrado.');
+        if (args.p_nivel != null && !(args.p_nivel >= 0 && args.p_nivel <= 3)) throw new Error('Situación operativa no válida.');
+        const cambios = {}; if (args.p_nivel != null) cambios.nivel = args.p_nivel; if (args.p_objetivos != null) cambios.objetivos = args.p_objetivos;
+        Object.assign(disp, cambios); anotar('dispositivos', disp, 'Cambio', cambios); guardar('dispositivos'); return disp;
+      }
       const r = miRecurso();
       if (!r) throw new Error('Esta cuenta no está vinculada a ningún recurso activo.');
       if (nombre === 'unidad_estado') {
@@ -370,6 +393,13 @@ function motorDemo() {
         const a = d.asignaciones.find((x) => x.recurso_id === r.id && x.activo);
         const n = { id: ++d.seq, dispositivo_id: r.dispositivo_id, hora: new Date().toISOString(), de: r.indicativo, para: 'Sala', canal: 'App', prioridad, texto, incidencia_id: a?.incidencia_id ?? null, actualizado: new Date().toISOString() };
         d.mensajes.push(n); anotar('mensajes', n, 'Alta', { de: n.de, texto }); guardar('mensajes');
+        return servicio();
+      }
+      if (nombre === 'unidad_informe') {
+        if (!RESULTADOS_INFORME.includes(args.p_resultado)) throw new Error('Resultado del informe no válido.');
+        const a = asignacionParaInforme(r); if (!a) throw new Error('No hay ningún servicio reciente sobre el que informar.');
+        const n = { id: ++d.seq, dispositivo_id: r.dispositivo_id, incidencia_id: a.incidencia_id, recurso_id: r.id, hora: new Date().toISOString(), resultado: args.p_resultado, atendidos: args.p_atendidos ?? null, texto: (args.p_texto || '').trim() || null, actualizado: new Date().toISOString() };
+        d.informes.push(n); anotar('informes', n, 'Alta', { resultado: n.resultado }); guardar('informes');
         return servicio();
       }
       if (nombre === 'unidad_posicion') {

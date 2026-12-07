@@ -2,7 +2,7 @@
 // mensajes con la sala y posición GPS. La cuenta de unidad no lee tablas: todo pasa por las
 // funciones seguras unidad_servicio, unidad_recibido, unidad_estado, unidad_mensaje y unidad_posicion.
 import { config } from './config.js';
-import { crearMotor, ESTADOS_UNIDAD } from './datos.js';
+import { crearMotor, ESTADOS_UNIDAD, RESULTADOS_INFORME } from './datos.js';
 
 const $app = document.getElementById('app');
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -121,6 +121,7 @@ function pintar() {
         <div id="m-servicio"></div>
         <h2 class="movil__titulo">Cambiar estado</h2>
         <div class="movil__estados" id="m-botones"></div>
+        <div id="m-informe"></div>
         <div class="movil__pie"><span class="tenue">${esc(s.dispositivo.nombre)}</span><button class="btn btn--peq" type="button" id="instalar" hidden>Instalar app</button><button class="btn btn--peq" type="button" id="salir">Salir</button></div>
       </section>
       <section class="app__panel app__panel--mapa" data-pestana="mapa" aria-label="Mapa"><div id="m-mapa"></div><button class="btn btn--peq app__centrar" type="button" id="centrar">Centrar</button></section>
@@ -184,9 +185,39 @@ function actualizar() {
   chat.innerHTML = lista.length ? lista.map((m) => `<li class="chat__msj${m.de === r.indicativo ? ' chat__msj--mio' : ''} msj-${cls(m.prioridad)}"><span class="chat__meta">${esc(m.de === r.indicativo ? 'Tú' : m.de)}${m.para === 'Todas las unidades' ? ' → todas' : ''} · ${hora(m.hora)}${m.prioridad !== 'Rutina' ? ` · ${esc(m.prioridad)}` : ''}</span>${esc(m.texto)}</li>`).join('')
     : '<li class="tenue chat__vacio">Sin mensajes. Lo que envíes aquí llega a la sala al momento.</li>';
   if (abajo || M.pestana !== 'mensajes') chat.scrollTop = chat.scrollHeight;
+  pintarInforme();
   pintarGpsBoton();
   actualizarMapa();
   actualizarInsignias();
+}
+
+// Informe de intervención: solo se repinta si cambia el servicio o los enviados, y nunca mientras se escribe
+function pintarInforme() {
+  const cont = document.getElementById('m-informe'); if (!cont) return;
+  const inf = M.s?.informe_sobre;
+  const clave = inf ? `${inf.incidencia_id}-${inf.enviados.length}` : '';
+  if (cont.dataset.clave === clave || (cont.contains(document.activeElement) && document.activeElement !== document.body)) return;
+  cont.dataset.clave = clave;
+  if (!inf) { cont.innerHTML = ''; return; }
+  const hecho = inf.enviados.length > 0;
+  cont.innerHTML = `<section class="movil__informe" aria-label="Informe de intervención">
+    <div class="lin"><h2 class="movil__titulo crece">Informe de intervención</h2>${hecho ? '<span class="estado e-Emitido">Enviado</span>' : (inf.activo ? '' : '<span class="estado e-Activado">Pendiente</span>')}</div>
+    <p class="tenue">INC-${String(inf.incidencia_id).padStart(4, '0')} · ${esc(inf.tipo)} · ${esc(inf.lugar)}</p>
+    ${hecho ? `<ul class="lista">${inf.enviados.map((x) => `<li><span class="tabular tenue">${hora(x.hora)}</span> ${esc(x.resultado)}</li>`).join('')}</ul>` : ''}
+    <details${hecho ? '' : ' open'}><summary class="tenue">${hecho ? 'Enviar otro informe' : 'Rellenar al terminar el servicio'}</summary>
+      <form id="f-informe" class="movil__form">
+        <label class="campo"><span>Resultado</span><select name="resultado">${RESULTADOS_INFORME.map((r) => `<option>${esc(r)}</option>`).join('')}</select></label>
+        <label class="campo"><span>Personas atendidas</span><input name="atendidos" type="number" min="0" max="9999" inputmode="numeric" /></label>
+        <label class="campo"><span>Actuaciones y observaciones</span><textarea name="texto" rows="3" maxlength="2000" placeholder="Qué encontrasteis, qué hicisteis, cómo queda"></textarea></label>
+        <button class="btn btn--prim btn--grande" type="submit">Enviar informe</button>
+      </form></details></section>`;
+  document.getElementById('f-informe').addEventListener('submit', async (ev) => {
+    ev.preventDefault(); const f = ev.target; const b = f.querySelector('[type=submit]'); b.disabled = true;
+    try {
+      M.s = await M.motor.rpc('unidad_informe', { p_resultado: f.resultado.value, p_atendidos: f.atendidos.value === '' ? null : Number(f.atendidos.value), p_texto: f.texto.value.trim() || null });
+      document.activeElement?.blur(); aviso('Informe enviado a la sala'); vibrar(60); cont.dataset.clave = ''; actualizar();
+    } catch (e) { aviso(e.message, true); b.disabled = false; }
+  });
 }
 
 // ---------------------------------------------------------------- acciones

@@ -1,4 +1,4 @@
-# Panel operativo · versión 3
+# Panel operativo · versión 4
 
 Panel web para la gestión operativa de emergencias en una central de despacho, un CECOP y un PMA:
 
@@ -9,11 +9,12 @@ Panel web para la gestión operativa de emergencias en una central de despacho, 
 - **Estadísticas:** tiempos de gestión, activación, llegada y respuesta; incidencias por tipo y por hora; llegada media por servicio; actividad por recurso.
 - **Comunicaciones:** registro de mensajes con prioridad, malla de canales (DMR, TETRA, analógico, telefonía) y directorio.
 - **Informe PDF:** de cualquier dispositivo, abierto o cerrado (al cerrar uno se ofrece directamente), con datos generales, tiempos, gráficas, recursos, incidencias con todos sus tiempos, organización, cronología, comunicados, registro de mensajes y víctimas.
-- **App de unidades (`movil.html`, instalable en el móvil):** cada recurso de calle ve su servicio y a los compañeros asignados, acusa recibo, cambia de estado, abre la ruta, ve el mapa, intercambia mensajes con la sala (con mensajes rápidos de petición de apoyo) y comparte su posición GPS.
+- **App de unidades (`movil.html`, instalable en el móvil):** cada recurso de calle ve su servicio y a los compañeros asignados, acusa recibo, cambia de estado, abre la ruta, ve el mapa, intercambia mensajes con la sala (con mensajes rápidos de petición de apoyo) y comparte su posición GPS. Al terminar cada servicio envía un **informe de intervención** (resultado, personas atendidas y observaciones) que la sala, el CECOP y las autoridades ven al momento y que entra en el informe PDF.
+- **App de autoridades (`autoridad.html`, instalable):** para la dirección del plan (alcaldía, jefatura…). Ve en directo la situación, el mapa, las incidencias con los informes de las unidades y los recursos por servicio; declara la situación operativa (0 a 3) y los objetivos, anota decisiones y órdenes en el diario, aprueba y emite comunicados y envía mensajes al CECOP, al PMA o a la sala.
 
 ## Modo demostración
 
-Mientras `config.js` no tenga los datos de Supabase, el panel funciona con un simulacro ficticio guardado solo en el navegador. Cuentas (contraseña `demo1234`): `coordinacion@demo.es`, `operador@demo.es`, `consulta@demo.es`, y para la app de unidades `unidad@demo.es` (SVB-2) y `policia@demo.es` (POL-2).
+Mientras `config.js` no tenga los datos de Supabase, el panel funciona con un simulacro ficticio guardado solo en el navegador. Cuentas (contraseña `demo1234`): `coordinacion@demo.es`, `operador@demo.es`, `consulta@demo.es`, y para la app de unidades `unidad@demo.es` (SVB-2) y `policia@demo.es` (POL-2), y para la app de autoridades `autoridad@demo.es`.
 
 ## Roles
 
@@ -21,6 +22,7 @@ Mientras `config.js` no tenga los datos de Supabase, el panel funciona con un si
 |---|---|
 | Coordinación (jefe de sala) | Todo: dispositivos, situación operativa, flota, usuarios y vínculo de cuentas móviles |
 | Operador de sala | Despacho, SITAC, CECOP, PMA y comunicaciones |
+| Autoridad (dirección) | Situación operativa y objetivos, diario, comunicados y mensajes, desde su app; la consola, solo en lectura |
 | Consulta | Ver todo en directo, sin cambiar nada |
 | Unidad móvil | Solo la web móvil: su servicio, sus estados y su posición. No lee ninguna tabla |
 
@@ -32,7 +34,7 @@ El panel **no admite filiaciones**. Cada víctima se registra solo por su númer
 
 ## Puesta en marcha con Supabase
 
-1. En **SQL Editor**, ejecutar por orden `supabase/esquema.sql`, `supabase/002_central_cecop_pma.sql` y `supabase/003_servicios_unidades.sql` (se pueden repetir sin daño).
+1. En **SQL Editor**, ejecutar por orden `supabase/esquema.sql`, `supabase/002_central_cecop_pma.sql` `supabase/003_servicios_unidades.sql` y `supabase/004_autoridades_informes.sql` (se pueden repetir sin daño).
 2. En **Authentication → Sign In / Providers**, desactivar **Allow new users to sign up**.
 3. En **Authentication → URL Configuration**, poner como *Site URL* la dirección del panel.
 4. Invitar a cada persona o unidad en **Authentication → Users → Add user → Send invitation**. Su cuenta aparece desactivada en **Usuarios** del panel: el coordinador le da el rol y la activa.
@@ -52,8 +54,9 @@ El panel **no admite filiaciones**. Cada víctima se registra solo por su númer
 
 - `index.html`, `app.js`, `estilos.css`: consola de sala.
 - `movil.html`, `movil.js`, `manifest.webmanifest`, `sw.js`: app de las unidades (instalable).
+- `autoridad.html`, `autoridad.js`, `autoridad.webmanifest`: app de autoridades (instalable).
 - `datos.js`: conexión con Supabase y motor de demostración.
 - `config.js`: nombre, entidad y datos de conexión.
 - `supabase/*.sql`: base de datos, permisos, disparadores y funciones de la app de unidades.
-- Pruebas: 52 comprobaciones de permisos en PostgreSQL y 58 pruebas de navegador (central, app de unidades con GPS, CECOP, PMA, estadísticas, informe, avisos entre puestos, roles y accesibilidad).
-- Seguridad: política de contenidos (CSP) en `index.html` y `movil.html`. Si se cambia de proyecto de Supabase, hay que poner su dirección también ahí.
+- Pruebas: 123 comprobaciones de permisos en PostgreSQL y 78 pruebas de navegador (central, app de unidades con GPS e informes, app de autoridades, CECOP, PMA, estadísticas, informe, avisos entre puestos, roles y accesibilidad).
+- Seguridad: política de contenidos (CSP) en `index.html`, `movil.html` y `autoridad.html`. Si se cambia de proyecto de Supabase, hay que poner su dirección también ahí.
