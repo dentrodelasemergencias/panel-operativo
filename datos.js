@@ -38,14 +38,13 @@ async function motorSupabase() {
   if (!window.supabase) await new Promise((ok, ko) => { const s = document.createElement('script'); s.src = new URL('./vendor/supabase.js', import.meta.url).href; s.onload = ok; s.onerror = () => ko(new Error('No se pudo cargar la librería de Supabase')); document.head.append(s); });
   const { createClient } = window.supabase;
   const sb = createClient(config.supabaseUrl, config.supabaseAnonKey, { auth: { persistSession: true } });
-  let perfil = null;
   const cargarPerfil = async () => {
     const { data: { user } } = await sb.auth.getUser();
-    if (!user) return (perfil = null);
+    if (!user) return null;
     const { data, error } = await sb.from('perfiles').select('nombre, rol, activo').eq('id', user.id).maybeSingle();
     if (error) throw new Error(traducir(error.message));
     if (!data || !data.activo) { await sb.auth.signOut(); throw new Error('Tu usuario no tiene acceso activo. Pide al coordinador que te dé de alta.'); }
-    return (perfil = { id: user.id, email: user.email, nombre: data.nombre, rol: data.rol });
+    return { id: user.id, email: user.email, nombre: data.nombre, rol: data.rol };
   };
   const r = async (p) => { const { data, error } = await p; if (error) throw new Error(traducir(error.message)); return data; };
   return {
@@ -56,7 +55,7 @@ async function motorSupabase() {
       if (error) throw new Error(traducir(error.message));
       return cargarPerfil();
     },
-    async salir() { await sb.auth.signOut(); perfil = null; },
+    async salir() { await sb.auth.signOut(); },
     // Enlaces del correo (invitación o recuperación): la librería abre la sesión a partir del enlace
     async haySesion() { const { data } = await sb.auth.getSession(); return !!data.session; },
     async cambiarClave(clave) {
@@ -71,9 +70,17 @@ async function motorSupabase() {
     dispositivos: () => r(sb.from('dispositivos').select('*').order('inicio', { ascending: false })),
     crearDispositivo: (fila) => r(sb.from('dispositivos').insert(fila).select().single()),
     cambiarDispositivo: (id, cambios) => r(sb.from('dispositivos').update(cambios).eq('id', id).select().single()),
-    listar: (tabla, disp) => {
+    // Lectura por páginas de 1000 (límite del servidor): un dispositivo largo no pierde registros
+    async listar(tabla, disp) {
       const [col, asc] = ORDEN[tabla];
-      return r(sb.from(tabla).select('*').eq('dispositivo_id', disp).order(col, { ascending: asc }).limit(tabla === 'bitacora' ? 300 : 1000));
+      const max = tabla === 'bitacora' ? 500 : 20000;
+      let todo = [];
+      for (let desde = 0; desde < max; desde += 1000) {
+        const parte = await r(sb.from(tabla).select('*').eq('dispositivo_id', disp).order(col, { ascending: asc }).order('id', { ascending: asc }).range(desde, Math.min(desde + 999, max - 1)));
+        todo = todo.concat(parte);
+        if (parte.length < 1000) break;
+      }
+      return todo;
     },
     crear: (tabla, fila) => r(sb.from(tabla).insert(fila).select().single()),
     cambiar: (tabla, id, cambios) => r(sb.from(tabla).update(cambios).eq('id', id).select().single()),
@@ -84,8 +91,8 @@ async function motorSupabase() {
     yo: async () => (await sb.auth.getUser()).data.user?.id,
     alCambiar(disp, aviso) {
       const canal = sb.channel(`disp-${disp}`);
-      for (const t of TABLAS) canal.on('postgres_changes', { event: '*', schema: 'public', table: t, filter: `dispositivo_id=eq.${disp}` }, () => aviso(t));
-      for (const t of FLOTA) canal.on('postgres_changes', { event: '*', schema: 'public', table: t }, () => aviso(t));
+      for (const t of TABLAS) canal.on('postgres_changes', { event: '*', schema: 'public', table: t, filter: `dispositivo_id=eq.${disp}` }, (p) => aviso(t, null, p));
+      for (const t of FLOTA) canal.on('postgres_changes', { event: '*', schema: 'public', table: t }, (p) => aviso(t, null, p));
       canal.on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'dispositivos', filter: `id=eq.${disp}` }, () => aviso('dispositivos'));
       canal.subscribe((estado) => aviso(null, estado));
       return () => sb.removeChannel(canal);

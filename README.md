@@ -55,4 +55,5 @@ El panel **no admite filiaciones**. Cada víctima se registra solo por su númer
 - `datos.js`: conexión con Supabase y motor de demostración.
 - `config.js`: nombre, entidad y datos de conexión.
 - `supabase/*.sql`: base de datos, permisos, disparadores y funciones de la app de unidades.
-- Pruebas: 52 comprobaciones de permisos en PostgreSQL y 53 pruebas de navegador (central, app de unidades, CECOP, PMA, estadísticas, informe, roles y accesibilidad).
+- Pruebas: 52 comprobaciones de permisos en PostgreSQL y 58 pruebas de navegador (central, app de unidades con GPS, CECOP, PMA, estadísticas, informe, avisos entre puestos, roles y accesibilidad).
+- Seguridad: política de contenidos (CSP) en `index.html` y `movil.html`. Si se cambia de proyecto de Supabase, hay que poner su dirección también ahí.

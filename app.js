@@ -1,7 +1,7 @@
 // Panel operativo · consola de sala (central de despacho, CECOP y PMA)
 // Sin dependencias salvo Leaflet para el mapa. Todo el HTML se escapa con esc().
 import { config } from './config.js';
-import { crearMotor, TABLAS, FLOTA, SERVICIOS, servicioPorTipo } from './datos.js';
+import { crearMotor, TABLAS, FLOTA, SERVICIOS } from './datos.js';
 
 const $app = document.getElementById('app');
 // Enlace que llega por correo (invitación o recuperación de contraseña). Se lee antes de que nada toque el ancla.
@@ -19,10 +19,9 @@ const E = {
 
 // ---------------------------------------------------------------- utilidades
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const TZ = 'Europe/Madrid';
-const fmtHora = new Intl.DateTimeFormat('es-ES', { hour: '2-digit', minute: '2-digit', timeZone: TZ });
-const fmtHoraS = new Intl.DateTimeFormat('es-ES', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: TZ });
-const fmtFecha = new Intl.DateTimeFormat('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: TZ });
+const fmtHora = new Intl.DateTimeFormat('es-ES', { hour: '2-digit', minute: '2-digit' });
+const fmtHoraS = new Intl.DateTimeFormat('es-ES', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const fmtFecha = new Intl.DateTimeFormat('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric' });
 const fmtNum = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 2 });
 const hora = (iso) => (iso ? fmtHora.format(new Date(iso)) : '—');
 const fecha = (iso) => (iso ? fmtFecha.format(new Date(iso)) : '—');
@@ -240,6 +239,21 @@ async function recargar(t) {
   if (FLOTA.includes(t)) { E.d[t] = await E.motor.flota(t); return; }
   E.d[t] = E.disp ? await E.motor.listar(t, E.disp) : [];
   if (t === 'mensajes') avisarMensajes();
+  if (t === 'incidencias') avisarIncidencias();
+}
+function pitido(veces = 2) {
+  try {
+    E.audio ||= new (window.AudioContext || window.webkitAudioContext)();
+    for (let n = 0; n < veces; n++) { const o = E.audio.createOscillator(), g = E.audio.createGain(); o.frequency.value = 988; g.gain.value = 0.18; o.connect(g); g.connect(E.audio.destination); o.start(E.audio.currentTime + n * 0.3); o.stop(E.audio.currentTime + n * 0.3 + 0.18); }
+  } catch { /* sin sonido */ }
+}
+function avisarIncidencias() {
+  const ids = new Set(E.d.incidencias.map((i) => i.id));
+  if (E.incConocidas) {
+    const nuevas = E.d.incidencias.filter((i) => !E.incConocidas.has(i.id) && i.estado !== 'Cerrada');
+    if (nuevas.length) { pitido(nuevas.some((i) => i.prioridad === 1) ? 3 : 2); nuevas.forEach((i) => aviso(`Nueva incidencia ${codInc(i)}: ${i.tipo} · ${i.lugar}`, i.prioridad === 1)); }
+  }
+  E.incConocidas = ids;
 }
 function avisarMensajes() {
   const deUnidades = E.d.mensajes.filter((m) => m.para === 'Sala' || m.canal === 'App');
@@ -250,17 +264,38 @@ function avisarMensajes() {
   if (!nuevos.length) return;
   if (vistaActual() !== 'comunicaciones') E.noLeidos += nuevos.length;
   nuevos.forEach((m) => aviso(`${m.de}: ${m.texto}`, m.prioridad !== 'Rutina'));
+  if (nuevos.some((m) => m.prioridad !== 'Rutina')) pitido(3); else pitido(1);
 }
-// Agrupa los avisos de tiempo real que llegan seguidos (una asignación cambia 3 tablas a la vez)
-let pendientesRecarga = new Set(), temporizador = null;
+// Tiempo real. Cada aviso recarga solo su tabla, agrupando los que llegan seguidos (una asignación
+// cambia 3 tablas a la vez). Las posiciones GPS se aplican directamente, sin recargar. Tras un corte
+// de conexión se recarga todo para no perder lo ocurrido durante el corte.
+const SOLO_POSICION = ['lat', 'lng', 'pos_hora', 'pos_precision', 'pos_fuente', 'actualizado'];
+const vistaNecesitaBitacora = () => ['bitacora', 'informe'].includes(vistaActual());
+let pendientesRecarga = new Set(), temporizador = null, temporizadorPintar = null;
+function pintarPronto() { clearTimeout(temporizadorPintar); temporizadorPintar = setTimeout(() => pintar(true), 250); }
 function suscribir() {
   E.desconectar?.();
   if (!E.disp) return;
-  E.desconectar = E.motor.alCambiar(E.disp, (t, estado) => {
-    if (estado) { const c = document.getElementById('conexion'); if (c) { const ok = estado === 'SUBSCRIBED'; c.dataset.estado = ok ? 'ok' : 'mal'; c.lastChild.textContent = ok ? 'En directo' : 'Reconectando…'; } return; }
+  E.desconectar = E.motor.alCambiar(E.disp, (t, estado, carga) => {
+    if (estado) {
+      const ok = estado === 'SUBSCRIBED';
+      const c = document.getElementById('conexion'); if (c) { c.dataset.estado = ok ? 'ok' : 'mal'; c.lastChild.textContent = ok ? 'En directo' : 'Reconectando…'; }
+      if (!ok) E.huboCorte = true;
+      else if (E.huboCorte) { E.huboCorte = false; recargarTodo(); aviso('Conexión recuperada: datos actualizados'); }
+      return;
+    }
     if (!t) return;
+    // Posición GPS de una unidad: se aplica sobre el dato que ya tenemos
+    if (t === 'recursos' && carga?.eventType === 'UPDATE' && carga.new?.id != null) {
+      const k = E.d.recursos.findIndex((r) => r.id === carga.new.id);
+      if (k >= 0) {
+        const antes = E.d.recursos[k];
+        const soloPos = Object.keys(carga.new).every((c) => SOLO_POSICION.includes(c) || JSON.stringify(carga.new[c]) === JSON.stringify(antes[c]));
+        if (soloPos) { E.d.recursos[k] = { ...antes, ...carga.new }; pintarPronto(); return; }
+      }
+    }
     if (t === 'todas') [...TABLAS, ...FLOTA, 'dispositivos'].forEach((x) => pendientesRecarga.add(x)); else pendientesRecarga.add(t);
-    pendientesRecarga.add('bitacora');
+    if (vistaNecesitaBitacora()) pendientesRecarga.add('bitacora'); else E.bitacoraVieja = true;
     clearTimeout(temporizador);
     temporizador = setTimeout(async () => {
       const lista = [...pendientesRecarga]; pendientesRecarga = new Set();
@@ -268,7 +303,11 @@ function suscribir() {
     }, 150);
   });
 }
-async function recargarTras(...tablas) { await Promise.all([...new Set([...tablas, 'bitacora'])].map(recargar)); pintar(true); }
+async function recargarTodo() { await Promise.all([...TABLAS, ...FLOTA, 'dispositivos'].map(recargar)); E.bitacoraVieja = false; pintar(true); }
+async function recargarTras(...tablas) {
+  if (vistaNecesitaBitacora()) tablas.push('bitacora'); else E.bitacoraVieja = true;
+  await Promise.all([...new Set(tablas)].map(recargar)); pintar(true);
+}
 
 async function arrancar() {
   if (E.usuario?.rol === 'unidad') return pantallaUnidad();
@@ -339,7 +378,7 @@ function pintarConsola() {
   const sel = document.getElementById('sel-disp');
   sel.addEventListener('change', async () => {
     E.disp = Number(sel.value); localStorage.setItem('panel-disp', E.disp);
-    E.vistaMapa = {}; E.sel = null; E.ultimoMsj = null; await Promise.all(TABLAS.map(recargar)); suscribir(); document.getElementById('principal').dataset.vista = ''; pintar();
+    E.vistaMapa = {}; E.sel = null; E.ultimoMsj = null; E.incConocidas = null; await Promise.all(TABLAS.map(recargar)); suscribir(); document.getElementById('principal').dataset.vista = ''; pintar();
   });
   const tic = () => {
     const r = document.getElementById('reloj'); if (r) r.textContent = fmtHoraS.format(new Date());
@@ -367,7 +406,7 @@ function actualizarBarra() {
       const c = cuentas[id];
       return `<a href="#${id}"${id === v ? ' aria-current="page"' : ''}><span>${t}</span>${c && c[0] ? `<span class="cuenta tabular${c[1] ? ' cuenta--alerta' : ''}" title="${c[0]} ${c[2]}">${c[0]}</span>` : ''}</a>`;
     }).join('')}`;
-  }).join('') + `<div class="menu__pie">${E.motor.demo ? 'Datos ficticios de demostración. ' : ''}<kbd>N</kbd> nueva llamada · <kbd>Esc</kbd> cerrar</div>`;
+  }).join('') + `<div class="menu__pie">${E.motor.demo ? 'Datos ficticios de demostración. ' : ''}<kbd>N</kbd> nueva llamada · <kbd>Ctrl</kbd>+<kbd>Intro</kbd> crear · <kbd>Esc</kbd> cerrar</div>`;
   const sel = document.getElementById('sel-disp');
   const nuevo = E.dispositivos.length ? opciones(E.dispositivos.map((x) => [x.id, `${x.nombre}${x.activo ? '' : ' (cerrado)'}`]), E.disp) : '<option>Sin dispositivos</option>';
   if (sel.innerHTML !== nuevo && document.activeElement !== sel) sel.innerHTML = nuevo;
@@ -544,6 +583,7 @@ function montarMapa() {
   E.mapa = L.map(el, { zoomControl: true, attributionControl: true });
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(E.mapa);
   E.capas = { sitac: L.layerGroup(), lineas: L.layerGroup(), incidencias: L.layerGroup(), recursos: L.layerGroup(), temp: L.layerGroup().addTo(E.mapa) };
+  E.mkRec = new Map();
   for (const c of ['sitac', 'incidencias', 'recursos']) if (E.visibles[c]) E.capas[c].addTo(E.mapa);
   E.capas.lineas.addTo(E.mapa);
   const vm = E.vistaMapa[v];
@@ -567,7 +607,7 @@ const icono = (html) => L.divIcon({ className: '', html, iconSize: null });
 const capturar = (capa) => capa.on('click', (ev) => { if (E.modo) { L.DomEvent.stop(ev); E.mapa.closePopup(); clicMapa(ev); } });
 function actualizarMapa() {
   if (!E.mapa) return;
-  Object.entries(E.capas).forEach(([k, g]) => k !== 'temp' && g.clearLayers());
+  Object.entries(E.capas).forEach(([k, g]) => !['temp', 'recursos'].includes(k) && g.clearLayers());
   for (const s of E.d.sitac.filter((x) => x.visible)) {
     const pop = `<strong>${esc(s.nombre || s.simbolo)}</strong><br><span class="tenue">${esc(s.simbolo)}</span>${puedeEditar() ? `<br><button class="btn btn--peq" data-visible-sitac="${s.id}:0" type="button" style="margin-top:6px">Retirar del mapa</button>` : ''}`;
     if (s.geometria.type === 'Point') {
@@ -587,12 +627,23 @@ function actualizarMapa() {
     // Líneas de asignación: recurso → incidencia
     for (const a of asigActivas(i.id)) { const r = porId('recursos', a.recurso_id); if (r?.lat != null) L.polyline([[r.lat, r.lng], [i.lat, i.lng]], { color: '#8DB2FF', weight: 2, dashArray: '4 6', opacity: 0.8, interactive: false }).addTo(E.capas.lineas); }
   }
+  const vivos = new Set();
   for (const r of E.d.recursos.filter((x) => x.lat != null)) {
     const a = asigDeRecurso(r.id); const i = a && porId('incidencias', a.incidencia_id);
-    capturar(L.marker([r.lat, r.lng], { icon: icono(`<span class="mk mk--rec" data-estado="${esc(r.estado)}">${esc(r.indicativo)}</span>`), title: `${r.indicativo} · ${r.estado}`, zIndexOffset: 1000 }))
-      .bindPopup(`<strong>${esc(r.indicativo)}</strong> · ${esc(r.tipo)}<br>${est(r.estado)} ${gps(r)}${i ? `<br>${codInc(i)} · ${esc(i.lugar)}` : ''}${r.dotacion ? `<br><span class="tenue">${esc(r.dotacion)}</span>` : ''}${r.canal ? `<br><span class="tenue">Canal: ${esc(r.canal)}</span>` : ''}`)
-      .addTo(E.capas.recursos);
+    const html = `<span class="mk mk--rec" data-estado="${esc(r.estado)}">${esc(r.indicativo)}</span>`;
+    const pop = `<strong>${esc(r.indicativo)}</strong> · ${esc(r.servicio || '')} · ${esc(r.tipo)}<br>${est(r.estado)} ${gps(r)}${i ? `<br>${codInc(i)} · ${esc(i.lugar)}` : ''}${r.dotacion ? `<br><span class="tenue">${esc(r.dotacion)}</span>` : ''}${r.canal ? `<br><span class="tenue">Canal: ${esc(r.canal)}</span>` : ''}`;
+    vivos.add(r.id);
+    let m = E.mkRec.get(r.id);
+    if (!m) {
+      m = capturar(L.marker([r.lat, r.lng], { icon: icono(html), title: `${r.indicativo} · ${r.estado}`, zIndexOffset: 1000 })).bindPopup(pop).addTo(E.capas.recursos);
+      m.html = html; E.mkRec.set(r.id, m);
+    } else {
+      const ll = m.getLatLng(); if (ll.lat !== r.lat || ll.lng !== r.lng) m.setLatLng([r.lat, r.lng]);
+      if (m.html !== html) { m.setIcon(icono(html)); m.html = html; }
+      m.setPopupContent(pop);
+    }
   }
+  for (const [id, m] of E.mkRec) if (!vivos.has(id)) { E.capas.recursos.removeLayer(m); E.mkRec.delete(id); }
 }
 function seleccionar(id) {
   if (vistaActual() !== 'sala') { E.sel = id; location.hash = '#sala'; return; }
@@ -1199,7 +1250,7 @@ function regionUsuarios() {
 function formRecepcion() {
   const n = E.nueva || {};
   return `<form class="recepcion" id="f-nueva" aria-label="Recepción de llamada" autocomplete="off" novalidate>
-    <div class="recepcion__cab"><h2>Recepción de llamada</h2><span id="crono-llamada" class="recepcion__crono" title="Duración de la gestión">${n.llamada ? crono(n.llamada, 120) : 'En espera'}</span><kbd title="Pulsa N fuera de un campo para venir aquí">N</kbd></div>
+    <div class="recepcion__cab"><h2>Recepción de llamada</h2><span id="crono-llamada" class="recepcion__crono" title="Duración de la gestión">${n.llamada ? crono(n.llamada, 120) : 'En espera'}</span><kbd title="N: venir aquí · Ctrl+Intro: crear la incidencia">N</kbd></div>
     <fieldset class="bloque"><legend>Llamada</legend>
       <div class="alta__fila">
         <label class="campo"><span>Origen</span><select name="origen">${opciones(L_ORIGEN, 'Llamada')}</select></label>
@@ -1424,7 +1475,7 @@ function regionEstadisticas() {
 
 async function abrirInforme(id) {
   if (id !== E.disp) {
-    E.disp = id; localStorage.setItem('panel-disp', id); E.sel = null; E.vistaMapa = {}; E.ultimoMsj = null;
+    E.disp = id; localStorage.setItem('panel-disp', id); E.sel = null; E.vistaMapa = {}; E.ultimoMsj = null; E.incConocidas = null;
     await Promise.all(TABLAS.map(recargar)); suscribir();
   }
   document.getElementById('principal').dataset.vista = '';
@@ -1438,6 +1489,7 @@ function despuesDePintar(v) {
   if (f) {
     f.tipo.addEventListener('change', () => { E.nueva = { ...(E.nueva || {}), tipo: f.tipo.value }; document.getElementById('lista-subtipos').innerHTML = opciones(SUBTIPOS[f.tipo.value]); });
     f.addEventListener('input', empezarLlamada);
+    f.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); f.requestSubmit(); } });
     f.lugar.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); localizar(f); } });
     f.lugar.addEventListener('change', () => { if (f.lugar.value.trim() && f.lugar.value.trim() !== E.nueva?.buscado) localizar(f, true); });
   }
@@ -1492,6 +1544,7 @@ async function crearIncidencia(f) {
   btn.disabled = false;
   if (!r) return;
   limpiarRecepcion(f);
+  E.incConocidas?.add(r.id);
   E.sel = r.id; E.servAsig = 'recomendados';
   await recargarTras('incidencias');
   document.querySelector('[data-asignar]')?.focus();
@@ -1619,7 +1672,13 @@ document.addEventListener('keydown', (ev) => {
     else document.querySelector('#f-nueva [name=telefono]')?.focus();
   }
 });
-addEventListener('hashchange', () => { if (vistaActual() === 'comunicaciones') E.noLeidos = 0; if (E.usuario && E.usuario.rol !== 'unidad') { pintar(); document.getElementById('principal')?.focus({ preventScroll: true }); } });
+addEventListener('hashchange', async () => {
+  if (vistaActual() === 'comunicaciones') E.noLeidos = 0;
+  if (E.bitacoraVieja && vistaNecesitaBitacora() && E.disp) { E.bitacoraVieja = false; await recargar('bitacora'); }
+  if (E.usuario && E.usuario.rol !== 'unidad') { pintar(); document.getElementById('principal')?.focus({ preventScroll: true }); } });
+
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && E.usuario && E.usuario.rol !== 'unidad' && E.disp && document.querySelector('.consola')) recargarTodo(); });
+addEventListener('online', () => { if (E.usuario && E.usuario.rol !== 'unidad' && E.disp && document.querySelector('.consola')) recargarTodo(); });
 
 // ---------------------------------------------------------------- inicio
 (async () => {
