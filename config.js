@@ -7,7 +7,8 @@
 //   los permisos de la base de datos (supabase/esquema.sql). NUNCA pongas aquí la «service_role».
 export const config = {
   nombre: 'Panel operativo',
-  entidad: '',            // nombre de la entidad responsable del dispositivo y de los datos
+  entidad: 'Dentro de las Emergencias',            // nombre de la entidad responsable del dispositivo y de los datos
   supabaseUrl: 'https://nopjopvfhrnzdeupucvv.supabase.co',
+  web: 'https://dentrodelasemergencias.github.io/web-dde/',   // enlace «volver a la web» y textos legales
   supabaseAnonKey: 'sb_publishable_cMxaesCFijafKTjQxOqmvQ_xjXIJejt',
 };

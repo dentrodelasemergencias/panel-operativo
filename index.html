@@ -3,11 +3,15 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="referrer" content="strict-origin-when-cross-origin" />
   <meta name="robots" content="noindex, nofollow" />
-  <meta name="theme-color" content="#0B1426" />
-  <title>Panel operativo</title>
+  <meta name="theme-color" content="#071533" />
+  <title>Panel operativo · Dentro de las Emergencias</title>
   <meta name="description" content="Panel de coordinación de dispositivos de emergencias: SITAC, recursos, incidencias, triaje sin filiación y flota." />
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" crossorigin="anonymous" referrerpolicy="no-referrer" />
+  <link rel="icon" href="marca/DDE_isotipo_32.png" />
+  <link rel="apple-touch-icon" href="marca/DDE_isotipo_192.png" />
+  <link rel="preload" href="fuentes/montserrat-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
   <link rel="stylesheet" href="estilos.css" />
 </head>
 <body>
@@ -15,7 +19,7 @@
   <div id="app" aria-live="polite"></div>
   <div id="avisos" class="avisos" role="status" aria-live="polite"></div>
   <noscript><p class="noscript">El panel necesita JavaScript activado.</p></noscript>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <script src="vendor/leaflet/leaflet.js"></script>
   <script type="module" src="app.js"></script>
 </body>
 </html>

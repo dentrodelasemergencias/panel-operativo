@@ -1,9 +1,15 @@
-/* Panel operativo · consola de coordinación (tema oscuro para sala y turnos largos) */
+/* Panel operativo · Dentro de las Emergencias
+   Consola de coordinación con la marca DDE: azul #0042C4 como estructura, naranja #FF6B00 solo como acento,
+   tipografía Montserrat. Tema oscuro (derivado del azul de marca) para sala y turnos largos. */
+@font-face { font-family: "Montserrat"; font-style: normal; font-weight: 400; font-display: swap; src: url(fuentes/montserrat-latin-400-normal.woff2) format("woff2"); }
+@font-face { font-family: "Montserrat"; font-style: normal; font-weight: 500; font-display: swap; src: url(fuentes/montserrat-latin-500-normal.woff2) format("woff2"); }
+@font-face { font-family: "Montserrat"; font-style: normal; font-weight: 600; font-display: swap; src: url(fuentes/montserrat-latin-600-normal.woff2) format("woff2"); }
+@font-face { font-family: "Montserrat"; font-style: normal; font-weight: 700; font-display: swap; src: url(fuentes/montserrat-latin-700-normal.woff2) format("woff2"); }
 :root {
-  --fondo: #0B1426; --panel: #111D33; --panel-2: #172642; --borde: #24365A; --borde-2: #33496F;
+  --fondo: #071533; --panel: #0C1D42; --panel-2: #122754; --borde: #1E3A72; --borde-2: #2C4C8A;
   --texto: #E8EEF8; --tenue: #9FB0CC; --azul: #3D7BFF; --azul-marca: #0042C4; --naranja: #FF6B00;
   --verde: #2BB673; --ambar: #F2A33A; --rojo: #EF4E4E; --violeta: #A07CFF; --gris: #7B8BA6; --negro: #0A0A0A;
-  --r: 6px; --fuente: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --r: 4px; --fuente: "Montserrat", "Avenir Next", "Segoe UI", system-ui, sans-serif;
   --ease: cubic-bezier(0.23, 1, 0.32, 1);
   color-scheme: dark;
 }
@@ -25,8 +31,8 @@ a { color: #8DB2FF; }
   transition: background-color 150ms ease, border-color 150ms ease, transform 120ms var(--ease); touch-action: manipulation; }
 .btn:hover { background: #1F3255; border-color: #46608D; }
 .btn:active { transform: scale(0.97); }
-.btn--prim { background: #2563EB; border-color: #2563EB; color: #fff; }
-.btn--prim:hover { background: #1D4ED8; border-color: #1D4ED8; }
+.btn--prim { background: #0042C4; border-color: #3D7BFF; color: #fff; }
+.btn--prim:hover { background: #0A52E0; border-color: #6B9BFF; }
 .btn--acento { background: var(--naranja); border-color: var(--naranja); color: #111; }
 .btn--peq { min-height: 28px; padding: 3px 9px; font-size: 12px; }
 .btn[aria-pressed="true"] { background: #23406F; border-color: var(--azul); box-shadow: inset 0 0 0 1px var(--azul); }
@@ -41,17 +47,23 @@ select.mini { min-height: 28px; padding: 2px 6px; font-size: 12px; width: auto; 
 
 /* ---------- Acceso ---------- */
 .acceso { min-height: 100%; display: grid; place-items: center; padding: 24px;
-  background: radial-gradient(1200px 600px at 20% -10%, #15284A 0%, transparent 60%), var(--fondo); }
+  background: radial-gradient(1200px 600px at 20% -10%, #0F2A66 0%, transparent 60%), var(--fondo); }
 .acceso__caja { width: min(100%, 380px); background: var(--panel); border: 1px solid var(--borde); border-radius: 10px; padding: 28px; display: grid; gap: 16px;
   box-shadow: 0 24px 60px -24px rgba(0, 0, 0, 0.6); }
-.acceso__marca { display: flex; align-items: center; gap: 10px; }
+.acceso__logo { margin: -28px -28px 4px; padding: 22px 28px 18px; background: #fff; border-radius: 10px 10px 0 0; border-bottom: 3px solid var(--naranja); }
+.acceso__logo img { display: block; width: 240px; max-width: 100%; height: auto; }
+.acceso__pie { margin: 4px 0 0; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12.5px; }
+.acceso__pie a { color: var(--tenue); }
+.acceso__pie a:hover { color: var(--texto); }
+.acceso__marca { display: grid; gap: 0; }
 .acceso__marca h1 { margin: 0; font-size: 20px; line-height: 1.2; }
 .acceso__marca p { margin: 2px 0 0; color: var(--tenue); font-size: 13px; }
 .acceso__error { min-height: 20px; margin: 0; color: #FF9B9B; font-weight: 600; font-size: 13px; }
 .demo-nota { border: 1px dashed #4E6894; border-radius: var(--r); padding: 10px 12px; font-size: 12.5px; color: var(--tenue); display: grid; gap: 6px; }
 .demo-nota strong { color: var(--texto); }
 .demo-nota .fila { display: flex; flex-wrap: wrap; gap: 6px; }
-.logo { width: 34px; height: 34px; flex: none; }
+.logo { width: 34px; height: 34px; flex: none; display: grid; place-items: center; background: #fff; border-radius: 6px; }
+.logo img { display: block; }
 
 /* ---------- Estructura ---------- */
 .consola { display: grid; grid-template-rows: 52px 1fr; grid-template-columns: 188px 1fr; height: 100vh; height: 100dvh; }

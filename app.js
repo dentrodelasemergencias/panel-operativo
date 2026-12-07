@@ -58,7 +58,7 @@ async function intenta(fn, ok) {
   try { const r = await fn(); if (ok) aviso(ok); return r; } catch (e) { aviso(e.message || String(e), true); return null; }
 }
 
-const LOGO = `<svg class="logo" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="8" fill="#0042C4"/><path d="M6 22h7l3-8 5 15 3-9 2 2h8" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M29 9a7 7 0 0 1 4 5M28 5a12 12 0 0 1 8 8" fill="none" stroke="#FF6B00" stroke-width="2.4" stroke-linecap="round"/></svg>`;
+const LOGO = `<span class="logo"><img src="marca/DDE_isotipo_192.png" width="26" height="26" alt="" /></span>`;
 
 // ---------------------------------------------------------------- acceso
 function pantallaAcceso(error = '') {
@@ -66,13 +66,15 @@ function pantallaAcceso(error = '') {
   $app.innerHTML = `
   <main id="principal" class="acceso">
     <form class="acceso__caja" id="f-acceso" novalidate>
-      <div class="acceso__marca">${LOGO}<div><h1>${esc(config.nombre)}</h1><p>${esc(config.entidad || 'Acceso restringido al personal autorizado')}</p></div></div>
+      <div class="acceso__logo"><img src="marca/DDE_logo_360.png" srcset="marca/DDE_logo_540.png 1.5x" width="240" height="56" alt="${esc(config.entidad || 'Panel operativo')}" /></div>
+      <div class="acceso__marca"><h1>${esc(config.nombre)}</h1><p>Acceso restringido al personal autorizado</p></div>
       <label class="campo"><span>Correo</span><input name="email" type="email" autocomplete="username" required spellcheck="false" placeholder="nombre@entidad.es" /></label>
       <label class="campo"><span>Contraseña</span><input name="clave" type="password" autocomplete="current-password" required /></label>
       <p class="acceso__error" id="acceso-error" role="alert">${esc(error)}</p>
       <button class="btn btn--prim" type="submit">Entrar</button>
       ${demo ? `<div class="demo-nota"><strong>Modo demostración</strong>Datos ficticios guardados solo en este navegador. Contraseña de las tres cuentas: <code>demo1234</code>
         <div class="fila">${E.motor.usuariosDemo.map((u) => `<button type="button" class="btn btn--peq" data-demo="${esc(u.email)}">Entrar como ${esc(u.rol)}</button>`).join('')}</div></div>` : ''}
+      ${config.web ? `<p class="acceso__pie"><a href="${esc(config.web)}">Volver a la web</a><a href="${esc(config.web)}privacidad/">Privacidad</a><a href="${esc(config.web)}aviso-legal/">Aviso legal</a></p>` : ''}
     </form>
   </main>`;
   const f = document.getElementById('f-acceso');
@@ -597,7 +599,7 @@ addEventListener('hashchange', () => { if (E.usuario) { pintar(); document.getEl
 
 // ---------------------------------------------------------------- inicio
 (async () => {
-  document.title = config.nombre;
+  document.title = config.entidad ? `${config.nombre} · ${config.entidad}` : config.nombre;
   try {
     E.motor = await crearMotor();
     E.usuario = await E.motor.sesion();

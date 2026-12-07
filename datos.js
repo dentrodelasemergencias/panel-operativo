@@ -20,7 +20,9 @@ const traducir = (msg = '') => {
 
 // ---------------------------------------------------------------- Supabase
 async function motorSupabase() {
-  const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
+  // Librería guardada en el propio panel (vendor/), sin depender de CDN de terceros
+  if (!window.supabase) await new Promise((ok, ko) => { const s = document.createElement('script'); s.src = new URL('./vendor/supabase.js', import.meta.url).href; s.onload = ok; s.onerror = () => ko(new Error('No se pudo cargar la librería de Supabase')); document.head.append(s); });
+  const { createClient } = window.supabase;
   const sb = createClient(config.supabaseUrl, config.supabaseAnonKey, { auth: { persistSession: true } });
   let perfil = null;
   const cargarPerfil = async () => {
